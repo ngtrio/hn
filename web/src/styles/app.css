@@ -152,7 +152,7 @@ body { background: var(--paper-flat); color: var(--ink); font-family: var(--font
 .hn-toggle { font-family: var(--font-mono); font-size: 11px; color: var(--ink-3); }
 .hn-toggle:hover { color: var(--accent); }
 .hn-text { font-size: 13px; line-height: 1.62; color: var(--ink); }
-.hn-en { font-size: 12px; line-height: 1.56; color: var(--ink-3); margin-top: 5px; padding-left: 9px; border-left: 2px solid var(--line-soft); }
+.hn-en { font-size: 12px; line-height: 1.5; color: var(--ink-3); margin-top: 3px; font-style: italic; }
 .hn-children { margin-top: 8px; margin-left: 4px; display: flex; flex-direction: column; gap: 8px; }
 
 /* Stats Page */
