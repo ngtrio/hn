@@ -1,6 +1,5 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { CommandSearch } from '~/components/CommandSearch'
 import { DeepSheet } from '~/components/DeepSheet'
 import { Masthead } from '~/components/Masthead'
 import { WireList } from '~/components/WireList'
@@ -14,7 +13,6 @@ interface HomeSearchParams {
   tag?: string
   sort?: SortMode
   date?: string
-  q?: string
   post?: string
 }
 
@@ -25,11 +23,10 @@ export const Route = createFileRoute('/')({
     tag: typeof s.tag === 'string' && s.tag.trim() ? s.tag.trim() : undefined,
     sort: s.sort === 'score' || s.sort === 'comments' || s.sort === 'latest' ? s.sort : undefined,
     date: typeof s.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.date) ? s.date : undefined,
-    q: typeof s.q === 'string' && s.q.trim() ? s.q.trim() : undefined,
     post: typeof s.post === 'string' && s.post.trim() ? s.post.trim() : undefined,
   }),
   loaderDeps: ({ search }) => ({
-    type: search.type, cat: search.cat, tag: search.tag, sort: search.sort, date: search.date, q: search.q,
+    type: search.type, cat: search.cat, tag: search.tag, sort: search.sort, date: search.date,
   }),
   loader: ({ deps }) => fetchFeedList({ data: { ...deps, type: deps.type ?? 'all', sort: deps.sort ?? 'latest', limit: 120 } }),
   component: HomeReader,
@@ -42,7 +39,6 @@ function HomeReader() {
   const { prefs, updatePrefs, readIds, markRead, toggleRead } = useReaderState()
 
   const [popoverOpen, setPopoverOpen] = useState(false)
-  const [cmdOpen, setCmdOpen] = useState(false)
   const [mobileReading, setMobileReading] = useState(Boolean(search.post))
   const [scrollSignal, setScrollSignal] = useState<{ id: string; seq: number } | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(search.post ?? data.items[0]?.id ?? null)
@@ -83,20 +79,12 @@ function HomeReader() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault(); setCmdOpen((v) => !v); setPopoverOpen(false); return
-      }
-      if (e.key === 'Escape') {
-        if (cmdOpen) { setCmdOpen(false); return }
-        if (popoverOpen) { setPopoverOpen(false); return }
-      }
-      if (cmdOpen) return
+      if (e.key === 'Escape' && popoverOpen) { setPopoverOpen(false); return }
 
       const el = document.activeElement as HTMLElement | null
       if (el?.tagName === 'INPUT' || el?.tagName === 'TEXTAREA' || el?.isContentEditable) return
       if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
 
-      if (e.key === '/') { e.preventDefault(); setCmdOpen(true); setPopoverOpen(false); return }
       if (!visibleItems.length) return
       const curIdx = activeItem ? visibleItems.findIndex((i) => i.id === activeItem.id) : 0
 
@@ -109,7 +97,7 @@ function HomeReader() {
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [cmdOpen, popoverOpen, visibleItems, activeItem, selectItem, toggleRead])
+  }, [popoverOpen, visibleItems, activeItem, selectItem, toggleRead])
 
   const activeIndex = activeItem ? visibleItems.findIndex((i) => i.id === activeItem.id) + 1 : 0
   const posBadge = `${String(activeIndex).padStart(2, '0')} / ${String(visibleItems.length).padStart(2, '0')}`
@@ -134,7 +122,6 @@ function HomeReader() {
         onClearTag={() => patchSearch({ tag: undefined, post: undefined })}
         onToggleHideRead={() => updatePrefs({ hideRead: !prefs.hideRead })}
         onSelectSort={(sort) => patchSearch({ sort: sort === 'latest' ? undefined : sort })}
-        onOpenSearch={() => { setPopoverOpen(false); setCmdOpen(true) }}
         onToggleDensity={() => updatePrefs({ wireDensity: prefs.wireDensity === 'rich' ? 'compact' : 'rich' })}
         onToggleTheme={() => updatePrefs({ theme: prefs.theme === 'dark' ? 'light' : 'dark' })}
         onResetAll={resetAll}
@@ -162,17 +149,6 @@ function HomeReader() {
           />
         </div>
       </div>
-
-      <CommandSearch
-        open={cmdOpen}
-        initialItems={data.items}
-        onClose={() => setCmdOpen(false)}
-        onPick={(item) => {
-          setCmdOpen(false); setSelectedId(item.id); setMobileReading(true); markRead(item.id)
-          setScrollSignal((p) => ({ id: item.id, seq: (p?.seq ?? 0) + 1 }))
-          navigate({ search: { post: item.id } })
-        }}
-      />
     </div>
   )
 }

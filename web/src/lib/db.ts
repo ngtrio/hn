@@ -31,44 +31,6 @@ function hydrateItem(row: RawItemRow): FeedItem {
   }
 }
 
-function flattenCommentText(consensus: string | null, perspectives: CommentPerspective[], threads: CommentThread[]): string {
-  const parts: string[] = [consensus ?? '', ...perspectives.map((p) => p.summary_zh)]
-  const walk = (list: CommentThread[]) => {
-    for (const n of list) {
-      if (n.zh) parts.push(n.zh)
-      if (n.en) parts.push(n.en)
-      if (n.replies?.length) walk(n.replies)
-    }
-  }
-  walk(threads)
-  return parts.filter(Boolean).join('\n')
-}
-
-function buildSearchClause(q: string | undefined, where: string[], bindings: unknown[]) {
-  const s = q?.trim()
-  if (!s) return
-  if (s.length >= 3) {
-    where.push('i.id IN (SELECT item_id FROM items_fts WHERE items_fts MATCH ?)')
-    bindings.push(`"${s.replace(/"/g, '""')}"`)
-  } else {
-    const like = `%${s}%`
-    where.push(`(i.title_zh LIKE ? OR i.title_original LIKE ? OR i.tldr_zh LIKE ? OR IFNULL(i.domain, '') LIKE ? OR EXISTS (SELECT 1 FROM item_tags t WHERE t.item_id = i.id AND t.tag_norm = ?))`)
-    bindings.push(like, like, like, like, s.toLowerCase())
-  }
-}
-
-function ftsStmts(
-  db: D1Database,
-  row: { id: string; title_original: string; title_zh: string; tldr_zh: string; points: string[]; commentText: string; tags: string[]; domain: string | null },
-) {
-  return [
-    db.prepare('DELETE FROM items_fts WHERE item_id = ?').bind(row.id),
-    db
-      .prepare('INSERT INTO items_fts (item_id, title_original, title_zh, tldr_zh, article_points_text, comment_text, tags_text, domain) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(row.id, row.title_original, row.title_zh, row.tldr_zh, row.points.join('\n'), row.commentText, row.tags.join(' '), row.domain ?? ''),
-  ]
-}
-
 export async function listItems(db: D1Database, query: FeedQuery = {}): Promise<FeedListResult> {
   const where: string[] = []
   const bindings: unknown[] = []
@@ -76,7 +38,6 @@ export async function listItems(db: D1Database, query: FeedQuery = {}): Promise<
   if (query.cat && query.cat !== 'all' && isCategoryId(query.cat)) { where.push('i.category = ?'); bindings.push(query.cat) }
   if (query.tag?.trim()) { where.push('EXISTS (SELECT 1 FROM item_tags t WHERE t.item_id = i.id AND t.tag_norm = ?)'); bindings.push(query.tag.trim().toLowerCase()) }
   if (query.date && /^\d{4}-\d{2}-\d{2}$/.test(query.date)) { where.push('i.ingested_date = ?'); bindings.push(query.date) }
-  buildSearchClause(query.q, where, bindings)
 
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : ''
   const orderSql = query.sort === 'score' ? 'ORDER BY i.score DESC, i.published_at DESC'
@@ -99,15 +60,6 @@ export async function listItems(db: D1Database, query: FeedQuery = {}): Promise<
     typeCounts: { all: Number(meta.all_cnt ?? 0), show_hn: Number(meta.show_cnt ?? 0), ask_hn: Number(meta.ask_cnt ?? 0) },
     lastUpdatedAt: (meta.last_updated as string | null) ?? null,
   }
-}
-
-export async function searchItems(db: D1Database, q: string, limit = 12): Promise<FeedItem[]> {
-  const where: string[] = []
-  const bindings: unknown[] = []
-  buildSearchClause(q, where, bindings)
-  const sql = `SELECT i.* FROM items i ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY i.ingested_at DESC, i.published_at DESC LIMIT ?`
-  const res = await db.prepare(sql).bind(...bindings, Math.min(Math.max(limit, 1), 30)).all<RawItemRow>()
-  return (res.results ?? []).map(hydrateItem)
 }
 
 export async function getItemById(db: D1Database, id: string): Promise<FeedItem | null> {
@@ -154,20 +106,11 @@ export async function ingestBatch(db: D1Database, payload: IngestBatchPayload) {
       ),
       db.prepare('DELETE FROM item_tags WHERE item_id = ?').bind(item.id),
       ...tags.map((t) => db.prepare('INSERT OR REPLACE INTO item_tags (item_id, tag, tag_norm) VALUES (?, ?, ?)').bind(item.id, t, t.toLowerCase())),
-      ...ftsStmts(db, {
-        id: item.id, title_original: item.title_original, title_zh: item.title_zh, tldr_zh: item.tldr_zh,
-        points, commentText: flattenCommentText(item.comment_consensus_zh, perspectives, threads), tags, domain: item.domain,
-      }),
     )
     upserted++
   }
 
   for (const item of payload.refresh_comments ?? []) {
-    const existing = await db
-      .prepare('SELECT title_original, title_zh, tldr_zh, article_points_json, tags_json, domain FROM items WHERE id = ? LIMIT 1')
-      .bind(item.id)
-      .first<Pick<RawItemRow, 'title_original' | 'title_zh' | 'tldr_zh' | 'article_points_json' | 'tags_json' | 'domain'>>()
-    if (!existing) continue
     const perspectives = item.comment_perspectives ?? []
     const threads = item.featured_threads ?? []
     stmts.push(
@@ -178,12 +121,6 @@ export async function ingestBatch(db: D1Database, payload: IngestBatchPayload) {
         item.score, item.num_comments, item.last_summarized_comments, item.comment_refresh_count,
         item.last_comment_refreshed_at, item.metrics_updated_at, item.model_name ?? null, item.prompt_version ?? null, item.id,
       ),
-      ...ftsStmts(db, {
-        id: item.id, title_original: existing.title_original, title_zh: existing.title_zh, tldr_zh: existing.tldr_zh,
-        points: parseJson<string[]>(existing.article_points_json, []),
-        commentText: flattenCommentText(item.comment_consensus_zh, perspectives, threads),
-        tags: parseJson<string[]>(existing.tags_json, []), domain: existing.domain,
-      }),
     )
     refreshed++
   }

@@ -26,7 +26,7 @@ export interface FeedItem {
 }
 
 export interface FeedQuery {
-  type?: 'all' | 'show_hn' | 'ask_hn'; cat?: string; tag?: string; sort?: SortMode; date?: string; q?: string; limit?: number
+  type?: 'all' | 'show_hn' | 'ask_hn'; cat?: string; tag?: string; sort?: SortMode; date?: string; limit?: number
 }
 
 export interface FeedListResult {

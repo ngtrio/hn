@@ -2,7 +2,7 @@ import { Link } from '@tanstack/react-router'
 import { useEffect, useRef, type ReactNode } from 'react'
 import { CATEGORIES, getCategoryShortLabel, type CategoryId } from '~/lib/categories'
 import type { SortMode } from '~/lib/types'
-import { ChevronDownIcon, SearchIcon } from './icons'
+import { ChevronDownIcon } from './icons'
 
 const SORT_OPTIONS: Array<{ val: SortMode; label: string; cls: string }> = [
   { val: 'latest', label: '最新', cls: 'hide-sm' },
@@ -60,7 +60,6 @@ interface MastheadProps {
   onClearTag: () => void
   onToggleHideRead: () => void
   onSelectSort: (sort: SortMode) => void
-  onOpenSearch: () => void
   onToggleDensity: () => void
   onToggleTheme: () => void
   onResetAll: () => void
@@ -125,10 +124,6 @@ export function Masthead(p: MastheadProps) {
             </button>
           ))}
           <span className="hide-sm" style={{ color: 'var(--line)' }}>|</span>
-          <button type="button" className="act-btn" style={{ padding: '3px 9px' }} onClick={p.onOpenSearch} title="搜索 (⌘K 或 /)">
-            <SearchIcon />
-            <span className="kbd hide-sm" style={{ marginLeft: '4px' }}>⌘K</span>
-          </button>
           <button type="button" className="nav-btn hide-sm" onClick={p.onToggleDensity}>
             {p.wireDensity === 'rich' ? '摘要' : '标题'}
           </button>
