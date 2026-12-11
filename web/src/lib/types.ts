@@ -1,4 +1,4 @@
-import type { CategoryId } from './categories'
+import type { CategoryId, Stance } from './categories'
 
 export type HnType = 'story' | 'show_hn' | 'ask_hn' | 'poll'
 export type ExtractionStatus = 'html' | 'github' | 'pdf' | 'hn_text' | 'restricted'
@@ -6,7 +6,7 @@ export type SortMode = 'latest' | 'score' | 'comments'
 
 export interface CommentThread {
   id: string; author: string; created_at: string; zh: string; en?: string
-  topic_zh?: string; summary_zh?: string; replies?: CommentThread[]
+  stance?: Stance; topic_zh?: string; summary_zh?: string; replies?: CommentThread[]
 }
 
 export interface FeedItem {

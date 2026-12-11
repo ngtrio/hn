@@ -5,10 +5,11 @@ export interface ReaderPrefs {
   theme: 'light' | 'dark'
   wireDensity: 'rich' | 'compact'
   hideRead: boolean
+  showEn: boolean
 }
 
 const KEYS = { read: 'hnfeed:v1:read', prefs: 'hnfeed:v1:prefs' }
-const DEFAULT_PREFS: ReaderPrefs = { theme: 'light', wireDensity: 'rich', hideRead: false }
+const DEFAULT_PREFS: ReaderPrefs = { theme: 'light', wireDensity: 'rich', hideRead: false, showEn: true }
 
 function readJson<T>(key: string, fallback: T): T {
   if (typeof window === 'undefined') return fallback
@@ -38,6 +39,7 @@ export function useReaderState(autoMarkReadId?: string | null) {
       theme: saved?.theme ? (saved.theme === 'dark' ? 'dark' : 'light') : prefersDark ? 'dark' : 'light',
       wireDensity: saved?.wireDensity === 'compact' ? 'compact' : 'rich',
       hideRead: Boolean(saved?.hideRead),
+      showEn: saved?.showEn !== false,
     }
     setPrefs(nextPrefs)
     document.documentElement.setAttribute('data-theme', nextPrefs.theme)

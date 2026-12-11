@@ -1,4 +1,4 @@
-import { getCategoryLabel } from './categories'
+import { getCategoryLabel, STANCE_LABELS } from './categories'
 import { listItems } from './db'
 import type { FeedItem } from './types'
 
@@ -17,10 +17,13 @@ function renderHtml(item: FeedItem, base: string): string {
     out.push('<p><em>原网页暂无法读取正文，以下内容整理自 HN 讨论。</em></p>')
   }
   if (item.comment_consensus_zh) out.push(`<h3>HN 社区讨论</h3><p>${escXml(item.comment_consensus_zh)}</p>`)
-  const topicThreads = item.featured_threads.filter((t) => t.topic_zh || t.summary_zh)
-  if (topicThreads.length) {
+  const pointThreads = item.featured_threads.filter((t) => t.stance || t.topic_zh || t.summary_zh)
+  if (pointThreads.length) {
     out.push(
-      `<ul>${topicThreads.map((t) => `<li>${t.topic_zh ? `<strong>[${escXml(t.topic_zh)}]</strong> ` : ''}${escXml(t.summary_zh || t.zh)} — @${escXml(t.author)}</li>`).join('')}</ul>`,
+      `<ul>${pointThreads.map((t) => {
+        const badge = t.stance ? STANCE_LABELS[t.stance] : t.topic_zh
+        return `<li>${badge ? `<strong>[${escXml(badge)}]</strong> ` : ''}${escXml(t.summary_zh || t.zh)} — @${escXml(t.author)}</li>`
+      }).join('')}</ul>`,
     )
   }
   const links = [

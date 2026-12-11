@@ -10,6 +10,7 @@ CategoryId = Literal[
 ]
 HnType = Literal["story", "show_hn", "ask_hn", "poll"]
 ExtractionStatus = Literal["html", "github", "pdf", "hn_text", "restricted"]
+Stance = Literal["insight", "skeptical", "debate", "support", "related"]
 
 
 class HnCandidate(BaseModel):
@@ -51,7 +52,7 @@ class LlmThreadNodePick(BaseModel):
 
 
 class LlmFeaturedThreadPick(LlmThreadNodePick):
-    topic_zh: str = ""
+    stance: Stance = "insight"
     summary_zh: str = ""
 
 
@@ -81,7 +82,7 @@ class HydratedCommentThread(BaseModel):
     created_at: str
     zh: str
     en: str
-    topic_zh: str | None = None
+    stance: Stance | None = None
     summary_zh: str | None = None
     replies: list[HydratedCommentThread] = Field(default_factory=list)
 

@@ -28,16 +28,18 @@ Rules:
 6. `article_points_zh`: 2-8 concrete, high-signal technical takeaways proportional to article length and depth. Ground strictly in the provided article text; never fabricate facts.
 JSON: {{"title_zh":"","tldr_zh":"","category":"","tags":[""],"article_points_zh":[""]}}"""
 
-COMMENTS_SYSTEM_PROMPT = """You are a senior Chinese technical editor analyzing a full Hacker News discussion tree for engineers. Output STRICT valid JSON only (no markdown fences).
+STANCE_RULE = "stance (EXACTLY ONE): insight (practitioner experience, deep breakdown, OP clarification) | skeptical (critique/pushback) | debate (active clash of opposing views inside the thread) | support (endorsement) | related (history, alternatives, tangent)."
+
+COMMENTS_SYSTEM_PROMPT = f"""You are a senior Chinese technical editor analyzing a full Hacker News discussion tree for engineers. Output STRICT valid JSON only (no markdown fences).
 Rules:
 1. Write crisp, idiomatic Simplified Chinese; keep standard tech terms in English.
 2. `comment_consensus_zh`: 1-2 sentences capturing overall community sentiment and the primary axis of debate.
-3. `featured_threads`: select 2-5 highest-signal discussion threads (`{topic_zh, summary_zh, ref, zh, replies:[{ref, zh}]}`) using ONLY exact integer `[N]` refs from the tree.
-   - `topic_zh`: concise 2-6 Chinese character free-form theme label reflecting what this thread is actually about (e.g. "架构取舍", "一线复盘", "作者澄清", "性能质疑", "替代方案").
+3. `featured_threads`: select 2-5 highest-signal discussion threads (`{{stance, summary_zh, ref, zh, replies:[{{ref, zh}}]}}`) using ONLY exact integer `[N]` refs from the tree.
+   - `{STANCE_RULE}`
    - `summary_zh`: 1 crisp Chinese sentence summarizing the core takeaway or clash of this thread.
    - Prioritize domain practitioners' first-hand experience, OP (author) replies, and substantive multi-level exchanges covering complementary angles; naturally respect HN's top-down ordering.
    - Translate each selected comment faithfully and completely into natural Simplified Chinese.
-JSON: {"comment_consensus_zh":"","featured_threads":[{"topic_zh":"","summary_zh":"","ref":1,"zh":"","replies":[{"ref":2,"zh":""}]}]}"""
+JSON: {{"comment_consensus_zh":"","featured_threads":[{{"stance":"insight","summary_zh":"","ref":1,"zh":"","replies":[{{"ref":2,"zh":""}}]}}]}}"""
 
 RESTRICTED_SYSTEM_PROMPT = f"""You are a senior Chinese technical editor summarizing a Hacker News submission whose original article could not be fetched (paywall/media/restricted). Output STRICT valid JSON only (no markdown fences).
 Rules:
@@ -47,8 +49,8 @@ Rules:
 4. `{CATEGORY_RULE}`
 5. `tags`: 1-3 specific topic tags.
 6. `comment_consensus_zh`: 1-2 sentences capturing overall sentiment and primary axis of debate.
-7. `featured_threads`: select 2-5 highest-signal discussion threads (`{{topic_zh, summary_zh, ref, zh, replies:[{{ref, zh}}]}}`) using ONLY exact integer `[N]` refs, each with a concise 2-6 char free-form `topic_zh` and 1-sentence `summary_zh`; prioritize practitioners, OP replies, and substantive debates; translate faithfully and completely.
-JSON: {{"title_zh":"","tldr_zh":"","category":"","tags":[""],"comment_consensus_zh":"","featured_threads":[{{"topic_zh":"","summary_zh":"","ref":1,"zh":"","replies":[{{"ref":2,"zh":""}}]}}]}}"""
+7. `featured_threads`: select 2-5 highest-signal discussion threads (`{{stance, summary_zh, ref, zh, replies:[{{ref, zh}}]}}`) using ONLY exact integer `[N]` refs; `{STANCE_RULE}`; 1-sentence `summary_zh`; prioritize practitioners, OP replies, and substantive debates; translate faithfully and completely.
+JSON: {{"title_zh":"","tldr_zh":"","category":"","tags":[""],"comment_consensus_zh":"","featured_threads":[{{"stance":"insight","summary_zh":"","ref":1,"zh":"","replies":[{{"ref":2,"zh":""}}]}}]}}"""
 
 
 @dataclass
@@ -68,11 +70,11 @@ def hydrate_featured_threads(
         if not real or not zh or pick.ref in seen:
             return None
         seen.add(pick.ref)
-        topic = pick.topic_zh.strip() or None if top and isinstance(pick, LlmFeaturedThreadPick) else None
+        stance = pick.stance if top and isinstance(pick, LlmFeaturedThreadPick) else None
         summary = pick.summary_zh.strip() or None if top and isinstance(pick, LlmFeaturedThreadPick) else None
         return HydratedCommentThread(
             id=real.id, author=real.author, created_at=real.created_at, zh=zh, en=real.text,
-            topic_zh=topic, summary_zh=summary,
+            stance=stance, summary_zh=summary,
             replies=[c for r in pick.replies[:6] if (c := build(r)) is not None],
         )
 

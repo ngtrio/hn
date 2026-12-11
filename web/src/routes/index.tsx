@@ -143,7 +143,9 @@ function HomeReader() {
             item={activeItem}
             activeTag={search.tag ?? null}
             isRead={activeItem ? readIds.has(activeItem.id) : false}
+            showEn={prefs.showEn}
             onToggleRead={toggleRead}
+            onToggleShowEn={() => updatePrefs({ showEn: !prefs.showEn })}
             onSelectTag={(tag) => patchSearch({ tag: search.tag?.toLowerCase() === tag.toLowerCase() ? undefined : tag, post: undefined })}
             onMobileBack={() => setMobileReading(false)}
           />

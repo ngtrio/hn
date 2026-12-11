@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
-import { getCategoryShortLabel } from '~/lib/categories'
+import { getCategoryShortLabel, STANCE_LABELS } from '~/lib/categories'
 import type { CommentThread, FeedItem } from '~/lib/types'
 import { ArrowUpRightIcon } from './icons'
 import { Time } from './Time'
@@ -9,10 +9,16 @@ interface DeepSheetProps {
   item: FeedItem | null
   activeTag?: string | null
   isRead: boolean
+  showEn: boolean
   standalone?: boolean
   onToggleRead: (item: FeedItem) => void
+  onToggleShowEn: () => void
   onSelectTag?: (tag: string) => void
   onMobileBack?: () => void
+}
+
+function countNodes(node: CommentThread): number {
+  return 1 + (node.replies ?? []).reduce((sum, r) => sum + countNodes(r), 0)
 }
 
 function CommentNode({
@@ -43,7 +49,7 @@ function CommentNode({
         >
           ↗
         </a>
-        {isClosed && <span>({replies.length + 1} 条已折叠)</span>}
+        {isClosed && <span>({countNodes(node)} 条已折叠)</span>}
       </div>
       {!isClosed && (
         <>
@@ -63,17 +69,18 @@ function CommentNode({
 }
 
 export function DeepSheet({
-  item, activeTag, isRead, standalone = false,
-  onToggleRead, onSelectTag, onMobileBack,
+  item, activeTag, isRead, showEn, standalone = false,
+  onToggleRead, onToggleShowEn, onSelectTag, onMobileBack,
 }: DeepSheetProps) {
   const scrollRef = useRef<HTMLElement>(null)
   const [progress, setProgress] = useState(0)
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
-  const [showEn, setShowEn] = useState(true)
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set())
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
     setCollapsed(new Set())
+    setCollapsedGroups(new Set())
     setCopied(false)
     setProgress(0)
     if (scrollRef.current) scrollRef.current.scrollTop = 0
@@ -87,6 +94,10 @@ export function DeepSheet({
     )
   }
 
+  const pointThreads = item.featured_threads.filter((n) => n.stance || n.topic_zh || n.summary_zh)
+  const hasPoints = pointThreads.length > 0
+  const allGroupsClosed = hasPoints && pointThreads.every((n) => collapsedGroups.has(n.id))
+
   const toggleComment = (id: string) =>
     setCollapsed((prev) => {
       const next = new Set(prev)
@@ -94,6 +105,18 @@ export function DeepSheet({
       else next.add(id)
       return next
     })
+
+  const toggleGroup = (id: string) =>
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+
+  const toggleAllGroups = () => {
+    setCollapsedGroups(allGroupsClosed ? new Set() : new Set(pointThreads.map((n) => n.id)))
+  }
 
   const copyPermalink = () => {
     navigator.clipboard?.writeText(`${window.location.origin}/post/${encodeURIComponent(item.id)}`).catch(() => {})
@@ -200,9 +223,14 @@ export function DeepSheet({
       <section className="band-threads">
         <div className="sec-bar">
           <span>HN 社区讨论</span>
-          <div className="row-wrap" style={{ gap: '10px', fontFamily: 'var(--font-sans)', fontWeight: 500 }}>
+          <div className="row-wrap" style={{ gap: '8px', fontFamily: 'var(--font-sans)', fontWeight: 500 }}>
+            {hasPoints && (
+              <button type="button" className={`nav-btn ${allGroupsClosed ? 'active' : ''}`} onClick={toggleAllGroups}>
+                {allGroupsClosed ? '展开对话' : '仅看观点'}
+              </button>
+            )}
             {item.featured_threads.length > 0 && (
-              <button type="button" className={`nav-btn ${showEn ? 'active' : ''}`} onClick={() => setShowEn((v) => !v)}>
+              <button type="button" className={`nav-btn ${showEn ? 'active' : ''}`} onClick={onToggleShowEn}>
                 {showEn ? '隐藏英文' : '中英对照'}
               </button>
             )}
@@ -218,20 +246,39 @@ export function DeepSheet({
 
         {item.featured_threads.length > 0 ? (
           <div className="thread-groups">
-            {item.featured_threads.map((n, i) => (
-              <div key={n.id} className="thread-group">
-                {(n.topic_zh || n.summary_zh) && (
-                  <div className="thread-point">
-                    <span className="pts-n">{String(i + 1).padStart(2, '0')}</span>
-                    <div className="thread-point-body">
-                      {n.topic_zh && <span className="tag-inline accent">{n.topic_zh}</span>}
-                      {n.summary_zh && <span className="thread-summary">{n.summary_zh}</span>}
+            {item.featured_threads.map((n, i) => {
+              const hasPoint = Boolean(n.stance || n.topic_zh || n.summary_zh)
+              const groupClosed = hasPoint && collapsedGroups.has(n.id)
+              const totalInThread = countNodes(n)
+              return (
+                <div key={n.id} className="thread-group">
+                  {hasPoint && (
+                    <button
+                      type="button"
+                      className="thread-point"
+                      onClick={() => toggleGroup(n.id)}
+                      aria-expanded={!groupClosed}
+                    >
+                      <span className="pts-n">{String(i + 1).padStart(2, '0')}</span>
+                      <span className="thread-point-body">
+                        {n.stance ? (
+                          <span className={`stance-pill ${n.stance}`}>{STANCE_LABELS[n.stance]}</span>
+                        ) : n.topic_zh ? (
+                          <span className="stance-pill related">{n.topic_zh}</span>
+                        ) : null}
+                        {n.summary_zh && <span className="thread-summary">{n.summary_zh}</span>}
+                      </span>
+                      <span className="thread-toggle-meta tnum">{totalInThread} 条 {groupClosed ? '▸' : '▾'}</span>
+                    </button>
+                  )}
+                  {!groupClosed && (
+                    <div className={hasPoint ? 'thread-body' : undefined}>
+                      <CommentNode node={n} collapsed={collapsed} showEn={showEn} onToggle={toggleComment} />
                     </div>
-                  </div>
-                )}
-                <CommentNode node={n} collapsed={collapsed} showEn={showEn} onToggle={toggleComment} />
-              </div>
-            ))}
+                  )}
+                </div>
+              )
+            })}
           </div>
         ) : (
           <div className="muted" style={{ fontSize: '12.5px' }}>暂无精选讨论，点击右上角前往 HN 查看实时评论。</div>

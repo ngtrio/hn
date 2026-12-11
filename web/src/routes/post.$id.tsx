@@ -39,7 +39,9 @@ function PostDetailPage() {
               item={item}
               standalone
               isRead={readIds.has(item.id)}
+              showEn={prefs.showEn}
               onToggleRead={toggleRead}
+              onToggleShowEn={() => updatePrefs({ showEn: !prefs.showEn })}
             />
           ) : (
             <div className="empty-state">

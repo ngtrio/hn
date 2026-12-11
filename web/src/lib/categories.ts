@@ -23,3 +23,12 @@ const CATEGORY_MAP = Object.fromEntries(CATEGORIES.map((c) => [c.id, c])) as Rec
 export const isCategoryId = (v: string): v is CategoryId => v in CATEGORY_MAP
 export const getCategoryShortLabel = (c: string) => (isCategoryId(c) ? CATEGORY_MAP[c].shortLabel : '其他')
 export const getCategoryLabel = (c: string) => (isCategoryId(c) ? CATEGORY_MAP[c].label : '其他')
+
+export const STANCE_LABELS = {
+  insight: '洞察',
+  skeptical: '反方',
+  debate: '交锋',
+  support: '认同',
+  related: '延伸',
+} as const
+export type Stance = keyof typeof STANCE_LABELS

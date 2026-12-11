@@ -146,7 +146,7 @@ def test_full_comment_tree_and_hydration() -> None:
     hydrated = hydrate_featured_threads(
         [
             LlmFeaturedThreadPick(
-                topic_zh="商用验证成本",
+                stance="debate",
                 summary_zh="业内老兵指出商用交换机芯片验证复杂度高，原作者回应已在 v2 修复。",
                 ref=1,
                 zh="Broadcom 交换芯片完整深度复盘。",
@@ -155,19 +155,19 @@ def test_full_comment_tree_and_hydration() -> None:
                     LlmThreadNodePick(ref=999, zh="编造评论"),
                 ],
             ),
-            LlmFeaturedThreadPick(topic_zh="编造主题", summary_zh="不存在", ref=9999, zh="不存在根评论"),
+            LlmFeaturedThreadPick(stance="skeptical", summary_zh="不存在", ref=9999, zh="不存在根评论"),
         ],
         formatted.ref_index,
     )
     assert len(hydrated) == 1
     assert hydrated[0].id == "200"
     assert hydrated[0].author == "silicon_vet"
-    assert hydrated[0].topic_zh == "商用验证成本"
+    assert hydrated[0].stance == "debate"
     assert hydrated[0].summary_zh is not None
     assert hydrated[0].en == formatted.ref_index[1].text
     assert len(hydrated[0].replies) == 1
     assert hydrated[0].replies[0].id == "201"
-    assert hydrated[0].replies[0].topic_zh is None
+    assert hydrated[0].replies[0].stance is None
 
 
 def test_hn_classification_and_extractor_degradation() -> None:
