@@ -45,22 +45,21 @@ class ExtractionResult(BaseModel):
     text: str = ""
 
 
-class LlmPerspective(BaseModel):
+class LlmPerspectivePick(BaseModel):
+    ref: int
     stance: Stance
-    author: str
-    comment_id: str
     summary_zh: str
 
 
 class LlmThreadNodePick(BaseModel):
-    id: str
+    ref: int
     zh: str
     replies: list[LlmThreadNodePick] = Field(default_factory=list)
 
 
 class LlmRefreshOutput(BaseModel):
     comment_consensus_zh: str = ""
-    comment_perspectives: list[LlmPerspective] = Field(default_factory=list, max_length=6)
+    comment_perspectives: list[LlmPerspectivePick] = Field(default_factory=list, max_length=6)
     featured_threads: list[LlmThreadNodePick] = Field(default_factory=list, max_length=4)
 
 
@@ -70,6 +69,13 @@ class LlmFullOutput(LlmRefreshOutput):
     category: CategoryId = "other"
     tags: list[str] = Field(default_factory=list, max_length=5)
     article_points_zh: list[str] = Field(default_factory=list, max_length=6)
+
+
+class HydratedPerspective(BaseModel):
+    stance: Stance
+    author: str
+    comment_id: str
+    summary_zh: str
 
 
 class HydratedCommentThread(BaseModel):

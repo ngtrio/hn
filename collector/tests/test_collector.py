@@ -11,10 +11,11 @@ from hn_collector.comment_pruner import prune_comments
 from hn_collector.config import CollectorConfig
 from hn_collector.extractor import clean_html_text, extract_article
 from hn_collector.hn_client import classify_hn_type, extract_clean_domain
-from hn_collector.llm import LlmSynthesizer, LlmUsage, hydrate_featured_threads
+from hn_collector.llm import LlmSynthesizer, LlmUsage, hydrate_featured_threads, hydrate_perspectives
 from hn_collector.models import (
     ExistingItemState,
     HnCandidate,
+    LlmPerspectivePick,
     LlmThreadNodePick,
     RawCommentNode,
 )
@@ -116,29 +117,42 @@ def test_comment_pruner_and_hydration() -> None:
     ]
 
     pruned = prune_comments(roots)
-    assert "100" not in pruned.node_index
-    assert "200" in pruned.node_index
-    assert "201" in pruned.node_index
-    assert "[id=200 | @silicon_vet]" in pruned.transcript
+    assert pruned.kept_count == 2
+    assert pruned.ref_index[1].id == "200"
+    assert pruned.ref_index[2].id == "201"
+    assert "[1] (@silicon_vet)" in pruned.transcript
     assert "<p>" not in pruned.transcript
 
-    # Hydrate LLM picks — fabricated id "999" must be dropped cleanly
+    # Hydrate perspectives & threads by short integer ref — invalid ref 999 must be dropped
+    perspectives = hydrate_perspectives(
+        [
+            LlmPerspectivePick(ref=1, stance="insight", summary_zh="QoS 与缓冲验证是商用交换机主要成本。"),
+            LlmPerspectivePick(ref=999, stance="skeptical", summary_zh="编造的不存在评论"),
+        ],
+        pruned.ref_index,
+    )
+    assert len(perspectives) == 1
+    assert perspectives[0].author == "silicon_vet"
+    assert perspectives[0].comment_id == "200"
+
     picks = [
         LlmThreadNodePick(
-            id="200",
+            ref=1,
             zh="在 Broadcom 写了 9 年交换芯片，80% 验证成本都在 QoS 和微突发缓冲。",
             replies=[
-                LlmThreadNodePick(id="201", zh="完全同意，防队头阻塞重写了三版仲裁器。"),
-                LlmThreadNodePick(id="999", zh="编造的不存在评论"),
+                LlmThreadNodePick(ref=2, zh="完全同意，防队头阻塞重写了三版仲裁器。"),
+                LlmThreadNodePick(ref=999, zh="编造的不存在评论"),
             ],
         ),
-        LlmThreadNodePick(id="9999", zh="完全不存在的根评论"),
+        LlmThreadNodePick(ref=9999, zh="完全不存在的根评论"),
     ]
-    hydrated = hydrate_featured_threads(picks, pruned.node_index)
+    hydrated = hydrate_featured_threads(picks, pruned.ref_index)
     assert len(hydrated) == 1
+    assert hydrated[0].id == "200"
     assert hydrated[0].author == "silicon_vet"
     assert "Broadcom" in hydrated[0].en
     assert len(hydrated[0].replies) == 1
+    assert hydrated[0].replies[0].id == "201"
     assert hydrated[0].replies[0].author == "TanZeng"
 
 

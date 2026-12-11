@@ -15,7 +15,7 @@ MAX_TOTAL_CONTEXT_CHARS = 9_500
 @dataclass
 class PrunedComments:
     transcript: str
-    node_index: dict[str, RawCommentNode]
+    ref_index: dict[int, RawCommentNode]
     kept_count: int
 
 
@@ -40,18 +40,19 @@ def prune_comments(raw_roots: list[RawCommentNode]) -> PrunedComments:
     )[:MAX_ROOT_THREADS]
 
     lines: list[str] = []
-    node_index: dict[str, RawCommentNode] = {}
+    ref_index: dict[int, RawCommentNode] = {}
     total = 0
 
     def add(node: RawCommentNode, indent: int) -> bool:
         nonlocal total
+        ref = len(ref_index) + 1
         snippet = node.text if len(node.text) <= MAX_SINGLE_COMMENT_CHARS else node.text[:MAX_SINGLE_COMMENT_CHARS].rstrip() + "..."
-        line = f"{'  ' * indent}[id={node.id} | @{node.author}] {snippet}"
+        line = f"{'  ' * indent}[{ref}] (@{node.author}) {snippet}"
         if total + len(line) + 1 > MAX_TOTAL_CONTEXT_CHARS and lines:
             return False
         lines.append(line)
         total += len(line) + 1
-        node_index[node.id] = node
+        ref_index[ref] = node
         return True
 
     for _, root in ranked:
@@ -64,4 +65,4 @@ def prune_comments(raw_roots: list[RawCommentNode]) -> PrunedComments:
             if rep.children:
                 add(max(rep.children, key=lambda c: min(len(c.text), 400)), 2)
 
-    return PrunedComments(transcript="\n".join(lines), node_index=node_index, kept_count=len(node_index))
+    return PrunedComments(transcript="\n".join(lines), ref_index=ref_index, kept_count=len(ref_index))

@@ -93,11 +93,12 @@ async def run_collector(*, dry_run: bool = False, limit: int | None = None) -> i
                         continue
                     if not synth:
                         continue
-                    out, threads = await synth.synthesize_full(cand, ext, pruned.transcript, pruned.node_index, usage)
+                    out, perspectives, threads = await synth.synthesize_full(cand, ext, pruned.transcript, pruned.ref_index, usage)
                     upsert_full.append({
                         **cand.model_dump(exclude={"story_text"}),
-                        **out.model_dump(exclude={"featured_threads"}),
+                        **out.model_dump(exclude={"comment_perspectives", "featured_threads"}),
                         "id": cand.item_id, "source": "hn", "original_language": "en",
+                        "comment_perspectives": [p.model_dump() for p in perspectives],
                         "featured_threads": [t.model_dump() for t in threads],
                         "extraction_status": ext.status, "extraction_reason": ext.reason,
                         "last_summarized_comments": cand.num_comments,
@@ -113,10 +114,12 @@ async def run_collector(*, dry_run: bool = False, limit: int | None = None) -> i
                         continue
                     if not synth:
                         continue
-                    out, threads = await synth.synthesize_refresh(cand, pruned.transcript, pruned.node_index, usage)
+                    out, perspectives, threads = await synth.synthesize_refresh(cand, pruned.transcript, pruned.ref_index, usage)
                     refresh_comments.append({
-                        **out.model_dump(exclude={"featured_threads"}),
-                        "id": cand.item_id, "featured_threads": [t.model_dump() for t in threads],
+                        **out.model_dump(exclude={"comment_perspectives", "featured_threads"}),
+                        "id": cand.item_id,
+                        "comment_perspectives": [p.model_dump() for p in perspectives],
+                        "featured_threads": [t.model_dump() for t in threads],
                         "score": cand.score, "num_comments": cand.num_comments,
                         "last_summarized_comments": cand.num_comments,
                         "comment_refresh_count": existing.comment_refresh_count + 1,
