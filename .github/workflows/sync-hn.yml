@@ -1,6 +1,6 @@
 name: Sync Hacker News
 
-# Triggered every 20 minutes by Cloudflare Worker Cron Trigger (web/src/server.ts)
+# Triggered externally via workflow_dispatch (standalone trigger Worker)
 on:
   workflow_dispatch:
     inputs:
