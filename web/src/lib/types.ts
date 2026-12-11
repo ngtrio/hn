@@ -38,7 +38,7 @@ export interface SyncRunRecord {
   discovered_count: number; new_summarized: number; comments_refreshed: number; metrics_updated: number
   extraction_ok: number; extraction_restricted: number; llm_calls: number
   prompt_tokens: number; completion_tokens: number
-  model_name: string | null; error_summary: string | null
+  model_name: string | null
 }
 
 export interface StatsSummary {
@@ -60,7 +60,7 @@ export type RefreshCommentsItemInput = Pick<
 > & { last_comment_refreshed_at: string; model_name?: string | null; prompt_version?: string | null }
 
 export type UpdateMetricsItemInput = Pick<FeedItem, 'id' | 'score' | 'num_comments' | 'metrics_updated_at'>
-export type SyncRunInput = Omit<SyncRunRecord, 'id'>
+export type SyncRunInput = Omit<SyncRunRecord, 'id'> & { error_summary: string | null }
 
 export interface IngestBatchPayload {
   upsert_full?: UpsertFullItemInput[]

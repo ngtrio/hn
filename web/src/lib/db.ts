@@ -151,7 +151,7 @@ export async function getStatsSummary(db: D1Database): Promise<StatsSummary> {
   const [itemRes, runAggRes, recentRes] = await db.batch([
     db.prepare(`SELECT COUNT(*) AS total, SUM(CASE WHEN ingested_at>=? THEN 1 ELSE 0 END) AS i24, SUM(CASE WHEN ingested_at>=? THEN 1 ELSE 0 END) AS i7, SUM(CASE WHEN ingested_at>=? AND extraction_status!='restricted' THEN 1 ELSE 0 END) AS ok7, SUM(CASE WHEN ingested_at>=? AND extraction_status='restricted' THEN 1 ELSE 0 END) AS res7 FROM items`).bind(iso24h, iso7d, iso7d, iso7d),
     db.prepare(`SELECT COALESCE(SUM(CASE WHEN started_at>=? THEN llm_calls ELSE 0 END),0) AS calls24, COALESCE(SUM(CASE WHEN started_at>=? THEN prompt_tokens ELSE 0 END),0) AS pin24, COALESCE(SUM(CASE WHEN started_at>=? THEN completion_tokens ELSE 0 END),0) AS pout24, COALESCE(SUM(CASE WHEN started_at>=? THEN prompt_tokens+completion_tokens ELSE 0 END),0) AS t7, COALESCE(SUM(prompt_tokens+completion_tokens),0) AS t30 FROM sync_runs WHERE started_at>=?`).bind(iso24h, iso24h, iso24h, iso7d, iso30d),
-    db.prepare('SELECT id,started_at,finished_at,duration_ms,status,discovered_count,new_summarized,comments_refreshed,metrics_updated,extraction_ok,extraction_restricted,llm_calls,prompt_tokens,completion_tokens,model_name,error_summary FROM sync_runs ORDER BY started_at DESC LIMIT 20'),
+    db.prepare('SELECT id,started_at,finished_at,duration_ms,status,discovered_count,new_summarized,comments_refreshed,metrics_updated,extraction_ok,extraction_restricted,llm_calls,prompt_tokens,completion_tokens,model_name FROM sync_runs ORDER BY started_at DESC LIMIT 20'),
   ])
 
   const i = ((itemRes.results ?? [])[0] ?? {}) as Record<string, number | null>

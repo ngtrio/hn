@@ -76,7 +76,7 @@ function StatsPage() {
               </thead>
               <tbody>
                 {s.recentRuns.map((run) => (
-                  <tr key={run.id} title={run.error_summary ?? undefined}>
+                  <tr key={run.id}>
                     <td><Time iso={run.started_at} mode="full" /></td>
                     <td><span className={`status-pill ${run.status}`}>{run.status}</span></td>
                     <td>{(run.duration_ms / 1000).toFixed(1)}s</td>
