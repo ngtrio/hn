@@ -174,7 +174,6 @@ def _make_config(**overrides) -> CollectorConfig:
         openai_api_key="test-key",
         openai_base_url="https://api.openai.com/v1",
         openai_model="gpt-5-mini",
-        openai_stream=False,
         openai_reasoning_effort=None,
         openai_temperature=None,
         github_token=None,
@@ -193,22 +192,21 @@ def _make_config(**overrides) -> CollectorConfig:
 
 
 def test_llm_optional_params_and_streaming() -> None:
-    # 1. Default: neither temperature nor reasoning_effort is sent
+    # 1. Default: always streams; neither temperature nor reasoning_effort is sent
     synth_default = LlmSynthesizer(_make_config())
-    kw_default = synth_default._build_completion_kwargs([{"role": "user", "content": "hi"}])
+    kw_default = synth_default._build_kwargs([{"role": "user", "content": "hi"}])
+    assert kw_default["stream"] is True
+    assert kw_default["stream_options"] == {"include_usage": True}
     assert "temperature" not in kw_default
     assert "reasoning_effort" not in kw_default
-    assert "stream" not in kw_default
 
-    # 2. Explicit temperature + reasoning_effort + stream
+    # 2. Explicit temperature + reasoning_effort
     synth_opts = LlmSynthesizer(
-        _make_config(openai_stream=True, openai_reasoning_effort="low", openai_temperature=0.2)
+        _make_config(openai_reasoning_effort="low", openai_temperature=0.2)
     )
-    kw_opts = synth_opts._build_completion_kwargs([{"role": "user", "content": "hi"}], stream=True)
+    kw_opts = synth_opts._build_kwargs([{"role": "user", "content": "hi"}])
     assert kw_opts["temperature"] == 0.2
     assert kw_opts["reasoning_effort"] == "low"
-    assert kw_opts["stream"] is True
-    assert kw_opts["stream_options"] == {"include_usage": True}
 
     # 3. Streaming reassembles chunks and captures usage
     async def fake_stream():
@@ -237,10 +235,7 @@ def test_llm_optional_params_and_streaming() -> None:
     synth_opts.client.chat.completions.create = fake_create  # type: ignore[method-assign]
     usage = LlmUsage()
 
-    async def run_stream() -> str:
-        return await synth_opts._complete_once([{"role": "user", "content": "hi"}], usage)
-
-    raw = asyncio.run(run_stream())
+    raw = asyncio.run(synth_opts._stream_once([{"role": "user", "content": "hi"}], usage))
     assert '"comment_consensus_zh": "好评"' in raw
     assert usage.calls == 1
     assert usage.prompt_tokens == 321

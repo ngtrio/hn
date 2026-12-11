@@ -5,20 +5,9 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 CategoryId = Literal[
-    "ai",
-    "programming",
-    "systems",
-    "opensource",
-    "web",
-    "data",
-    "security",
-    "hardware",
-    "business",
-    "science",
-    "culture",
-    "other",
+    "ai", "programming", "systems", "opensource", "web", "data",
+    "security", "hardware", "business", "science", "culture", "other",
 ]
-
 HnType = Literal["story", "show_hn", "ask_hn", "poll"]
 ExtractionStatus = Literal["html", "github", "pdf", "hn_text", "restricted"]
 Stance = Literal["insight", "support", "skeptical", "related"]
@@ -69,21 +58,18 @@ class LlmThreadNodePick(BaseModel):
     replies: list[LlmThreadNodePick] = Field(default_factory=list)
 
 
-class LlmFullOutput(BaseModel):
+class LlmRefreshOutput(BaseModel):
+    comment_consensus_zh: str = ""
+    comment_perspectives: list[LlmPerspective] = Field(default_factory=list, max_length=6)
+    featured_threads: list[LlmThreadNodePick] = Field(default_factory=list, max_length=4)
+
+
+class LlmFullOutput(LlmRefreshOutput):
     title_zh: str = Field(min_length=1)
     tldr_zh: str = Field(min_length=1)
     category: CategoryId = "other"
     tags: list[str] = Field(default_factory=list, max_length=5)
     article_points_zh: list[str] = Field(default_factory=list, max_length=6)
-    comment_consensus_zh: str = ""
-    comment_perspectives: list[LlmPerspective] = Field(default_factory=list, max_length=6)
-    featured_threads: list[LlmThreadNodePick] = Field(default_factory=list, max_length=4)
-
-
-class LlmRefreshOutput(BaseModel):
-    comment_consensus_zh: str = ""
-    comment_perspectives: list[LlmPerspective] = Field(default_factory=list, max_length=6)
-    featured_threads: list[LlmThreadNodePick] = Field(default_factory=list, max_length=4)
 
 
 class HydratedCommentThread(BaseModel):

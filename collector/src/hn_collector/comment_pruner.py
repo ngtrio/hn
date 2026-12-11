@@ -8,7 +8,6 @@ from .models import RawCommentNode
 MIN_COMMENT_CHARS = 25
 MAX_ROOT_THREADS = 16
 MAX_REPLIES_PER_ROOT = 3
-MAX_NESTED_REPLIES = 1
 MAX_SINGLE_COMMENT_CHARS = 700
 MAX_TOTAL_CONTEXT_CHARS = 9_500
 
@@ -20,99 +19,49 @@ class PrunedComments:
     kept_count: int
 
 
-def _clean_node(node: RawCommentNode) -> RawCommentNode | None:
-    cleaned = clean_html_text(node.text)
-    if len(cleaned) < MIN_COMMENT_CHARS:
+def _clean(node: RawCommentNode) -> RawCommentNode | None:
+    text = clean_html_text(node.text)
+    if len(text) < MIN_COMMENT_CHARS or text.lower() in {"[deleted]", "[dead]", "[flagged]"}:
         return None
-    if cleaned.lower() in {"[deleted]", "[dead]", "[flagged]"}:
-        return None
-    clean_children: list[RawCommentNode] = []
-    for child in node.children:
-        c = _clean_node(child)
-        if c is not None:
-            clean_children.append(c)
-    return RawCommentNode(
-        id=node.id,
-        author=node.author,
-        created_at=node.created_at,
-        text=cleaned,
-        children=clean_children,
-    )
+    children = [c for ch in node.children if (c := _clean(ch)) is not None]
+    return RawCommentNode(id=node.id, author=node.author, created_at=node.created_at, text=text, children=children)
 
 
-def _count_descendants(node: RawCommentNode) -> int:
-    total = len(node.children)
-    for child in node.children:
-        total += _count_descendants(child)
-    return total
-
-
-def _score_root(node: RawCommentNode, rank_index: int) -> float:
-    descendants = _count_descendants(node)
-    length_score = min(len(node.text), 600) / 120.0
-    rank_bonus = max(0.0, 12.0 - rank_index * 0.6)
-    return descendants * 2.5 + length_score + rank_bonus
-
-
-def _clip(text: str, limit: int = MAX_SINGLE_COMMENT_CHARS) -> str:
-    if len(text) <= limit:
-        return text
-    return text[:limit].rstrip() + "..."
+def _desc(node: RawCommentNode) -> int:
+    return sum(1 + _desc(c) for c in node.children)
 
 
 def prune_comments(raw_roots: list[RawCommentNode]) -> PrunedComments:
-    """Filter noise and rank high-signal HN comment threads into a bounded LLM context."""
-    cleaned_roots: list[RawCommentNode] = []
-    for root in raw_roots:
-        c = _clean_node(root)
-        if c is not None:
-            cleaned_roots.append(c)
-
-    scored = [
-        (_score_root(node, idx), idx, node)
-        for idx, node in enumerate(cleaned_roots)
-    ]
-    scored.sort(key=lambda t: t[0], reverse=True)
-    selected_roots = [node for _, _, node in scored[:MAX_ROOT_THREADS]]
+    roots = [c for r in raw_roots if (c := _clean(r)) is not None]
+    ranked = sorted(
+        enumerate(roots),
+        key=lambda t: _desc(t[1]) * 2.5 + min(len(t[1].text), 600) / 120.0 + max(0.0, 12.0 - t[0] * 0.6),
+        reverse=True,
+    )[:MAX_ROOT_THREADS]
 
     lines: list[str] = []
     node_index: dict[str, RawCommentNode] = {}
-    total_chars = 0
+    total = 0
 
-    def add_line(node: RawCommentNode, indent: int) -> bool:
-        nonlocal total_chars
-        prefix = "  " * indent
-        snippet = _clip(node.text)
-        line = f"{prefix}[id={node.id} | @{node.author}] {snippet}"
-        if total_chars + len(line) + 1 > MAX_TOTAL_CONTEXT_CHARS and lines:
+    def add(node: RawCommentNode, indent: int) -> bool:
+        nonlocal total
+        snippet = node.text if len(node.text) <= MAX_SINGLE_COMMENT_CHARS else node.text[:MAX_SINGLE_COMMENT_CHARS].rstrip() + "..."
+        line = f"{'  ' * indent}[id={node.id} | @{node.author}] {snippet}"
+        if total + len(line) + 1 > MAX_TOTAL_CONTEXT_CHARS and lines:
             return False
         lines.append(line)
-        total_chars += len(line) + 1
+        total += len(line) + 1
         node_index[node.id] = node
         return True
 
-    for root in selected_roots:
-        if not add_line(root, 0):
+    for _, root in ranked:
+        if not add(root, 0):
             break
-        ranked_replies = sorted(
-            root.children,
-            key=lambda c: _count_descendants(c) * 2 + min(len(c.text), 400) / 100.0,
-            reverse=True,
-        )[:MAX_REPLIES_PER_ROOT]
-        for reply in ranked_replies:
-            if not add_line(reply, 1):
+        replies = sorted(root.children, key=lambda c: _desc(c) * 2 + min(len(c.text), 400) / 100.0, reverse=True)[:MAX_REPLIES_PER_ROOT]
+        for rep in replies:
+            if not add(rep, 1):
                 break
-            nested = sorted(
-                reply.children,
-                key=lambda c: min(len(c.text), 400),
-                reverse=True,
-            )[:MAX_NESTED_REPLIES]
-            for sub in nested:
-                if not add_line(sub, 2):
-                    break
+            if rep.children:
+                add(max(rep.children, key=lambda c: min(len(c.text), 400)), 2)
 
-    return PrunedComments(
-        transcript="\n".join(lines),
-        node_index=node_index,
-        kept_count=len(node_index),
-    )
+    return PrunedComments(transcript="\n".join(lines), node_index=node_index, kept_count=len(node_index))

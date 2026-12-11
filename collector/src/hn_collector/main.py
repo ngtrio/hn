@@ -13,321 +13,155 @@ from .comment_pruner import prune_comments
 from .config import CollectorConfig
 from .extractor import extract_article
 from .hn_client import discover_candidates, fetch_comment_tree
-from .ingest_client import IngestClient
 from .llm import LlmSynthesizer, LlmUsage
 from .models import InternalStateResponse
 from .triage import TriageAction, decide_action
 
 SHANGHAI_TZ = timezone(timedelta(hours=8))
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("hn_collector")
 
 
-def _shanghai_date_str(now_utc: datetime) -> str:
-    return now_utc.astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d")
-
-
 async def run_collector(*, dry_run: bool = False, limit: int | None = None) -> int:
-    started_at = datetime.now(timezone.utc)
-    t0 = time.monotonic()
-    config = CollectorConfig.from_env()
-    usage = LlmUsage()
+    started_at, t0 = datetime.now(timezone.utc), time.monotonic()
+    cfg, usage = CollectorConfig.from_env(), LlmUsage()
+    max_llm = min(limit, cfg.max_llm_calls_per_run) if limit is not None else cfg.max_llm_calls_per_run
+    auth_headers = {"Authorization": f"Bearer {cfg.ingest_api_token}", "Content-Type": "application/json"}
 
-    max_llm_this_run = (
-        min(limit, config.max_llm_calls_per_run)
-        if limit is not None
-        else config.max_llm_calls_per_run
-    )
-
-    discovered_count = 0
-    new_summarized = 0
-    comments_refreshed = 0
-    metrics_updated = 0
-    extraction_ok = 0
-    extraction_restricted = 0
-    errors: list[str] = []
+    upsert_full, refresh_comments, update_metrics, errors = [], [], [], []
+    extract_ok = extract_restricted = processed = 0
     budget_capped = False
 
-    upsert_full: list[dict] = []
-    refresh_comments: list[dict] = []
-    update_metrics: list[dict] = []
+    async with httpx.AsyncClient() as http:
+        candidates = await discover_candidates(http, cfg)
+        logger.info("Discovered %d HN candidates", len(candidates))
 
-    async with httpx.AsyncClient() as http_client:
-        candidates = await discover_candidates(http_client, config)
-        discovered_count = len(candidates)
-        logger.info("Discovered %d HN candidates", discovered_count)
-
-        ingest: IngestClient | None = None
         state = InternalStateResponse()
         if not dry_run:
-            if not config.ingest_api_token:
+            if not cfg.ingest_api_token:
                 raise RuntimeError("INGEST_API_TOKEN is required when not running with --dry-run")
-            ingest = IngestClient(http_client, config)
-            state = await ingest.get_state([c.item_id for c in candidates], budget_window_hours=24)
-            logger.info(
-                "Worker state: %d existing items, 24h budget=%d calls / $%.4f",
-                len(state.items),
-                state.budget_24h.llm_calls,
-                state.budget_24h.estimated_cost_usd,
+            r = await http.get(
+                f"{cfg.ingest_api_url}/api/internal/state",
+                params={"ids": ",".join(c.item_id for c in candidates), "budget_window_hours": "24"},
+                headers=auth_headers,
+                timeout=20.0,
             )
+            r.raise_for_status()
+            state = InternalStateResponse.model_validate(r.json())
 
-        synthesizer: LlmSynthesizer | None = None
-        if config.openai_api_key and not dry_run:
-            synthesizer = LlmSynthesizer(config)
-        elif not dry_run:
-            logger.warning("OPENAI_API_KEY not set — skipping NEW/REFRESH_COMMENTS LLM synthesis")
+        synth = LlmSynthesizer(cfg) if (cfg.openai_api_key and not dry_run) else None
+        if not synth and not dry_run:
+            logger.warning("OPENAI_API_KEY not set — skipping LLM synthesis")
 
-        llm_items_processed = 0
-        now_utc = datetime.now(timezone.utc)
-        now_iso = now_utc.isoformat()
-        today_cst = _shanghai_date_str(now_utc)
+        now = datetime.now(timezone.utc)
+        now_iso, today_cst = now.isoformat(), now.astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d")
 
-        def can_call_llm() -> bool:
+        def queue_metrics(cand, existing) -> None:
+            if existing and (existing.score != cand.score or existing.num_comments != cand.num_comments):
+                update_metrics.append({"id": cand.item_id, "score": cand.score, "num_comments": cand.num_comments, "metrics_updated_at": now_iso})
+
+        def within_budget() -> bool:
             nonlocal budget_capped
-            if llm_items_processed >= max_llm_this_run:
+            if processed >= max_llm:
                 return False
-            projected_calls = state.budget_24h.llm_calls + usage.calls
-            projected_cost = state.budget_24h.estimated_cost_usd + config.estimate_cost_usd(
-                usage.prompt_tokens, usage.completion_tokens
-            )
-            if (
-                projected_calls >= config.max_llm_calls_per_day
-                or projected_cost >= config.max_daily_cost_usd
-            ):
+            calls = state.budget_24h.llm_calls + usage.calls
+            cost = state.budget_24h.estimated_cost_usd + cfg.estimate_cost_usd(usage.prompt_tokens, usage.completion_tokens)
+            if calls >= cfg.max_llm_calls_per_day or cost >= cfg.max_daily_cost_usd:
                 budget_capped = True
                 return False
             return True
 
-        for candidate in candidates:
-            existing = state.items.get(candidate.item_id)
-            action = decide_action(candidate, existing, now_utc)
-
-            if action == TriageAction.METRICS_ONLY:
-                if existing and (
-                    existing.score != candidate.score
-                    or existing.num_comments != candidate.num_comments
-                ):
-                    update_metrics.append(
-                        {
-                            "id": candidate.item_id,
-                            "score": candidate.score,
-                            "num_comments": candidate.num_comments,
-                            "metrics_updated_at": now_iso,
-                        }
-                    )
-                    metrics_updated += 1
-                continue
-
-            if not can_call_llm():
-                if existing is not None:
-                    update_metrics.append(
-                        {
-                            "id": candidate.item_id,
-                            "score": candidate.score,
-                            "num_comments": candidate.num_comments,
-                            "metrics_updated_at": now_iso,
-                        }
-                    )
-                    metrics_updated += 1
+        for cand in candidates:
+            existing = state.items.get(cand.item_id)
+            action = decide_action(cand, existing, now)
+            if action == TriageAction.METRICS_ONLY or not within_budget():
+                queue_metrics(cand, existing)
                 continue
 
             try:
-                story_text, comment_roots = await fetch_comment_tree(
-                    http_client, candidate.external_id
-                )
-                pruned = prune_comments(comment_roots)
+                story_text, roots = await fetch_comment_tree(http, cand.external_id)
+                pruned = prune_comments(roots)
 
                 if action == TriageAction.NEW:
-                    extraction = await extract_article(
-                        http_client,
-                        candidate.url,
-                        story_text or candidate.story_text,
-                        github_token=config.github_token,
-                    )
-                    if extraction.status == "restricted":
-                        extraction_restricted += 1
+                    ext = await extract_article(http, cand.url, story_text or cand.story_text, cfg.github_token)
+                    if ext.status == "restricted":
+                        extract_restricted += 1
                     else:
-                        extraction_ok += 1
-
+                        extract_ok += 1
                     if dry_run:
-                        llm_items_processed += 1
-                        logger.info(
-                            "[DRY-RUN NEW] %s (%d pts, %dc) | extract=%s (%d chars) | comments=%d nodes | %s",
-                            candidate.item_id,
-                            candidate.score,
-                            candidate.num_comments,
-                            extraction.status,
-                            len(extraction.text),
-                            pruned.kept_count,
-                            candidate.title_original[:72],
-                        )
+                        processed += 1
+                        logger.info("[DRY-RUN NEW] %s (%d pts, %dc) | extract=%s (%d chars) | comments=%d | %s",
+                                    cand.item_id, cand.score, cand.num_comments, ext.status, len(ext.text), pruned.kept_count, cand.title_original[:72])
                         continue
-
-                    if synthesizer is None:
+                    if not synth:
                         continue
+                    out, threads = await synth.synthesize_full(cand, ext, pruned.transcript, pruned.node_index, usage)
+                    upsert_full.append({
+                        **cand.model_dump(exclude={"story_text"}),
+                        **out.model_dump(exclude={"featured_threads"}),
+                        "id": cand.item_id, "source": "hn", "original_language": "en",
+                        "featured_threads": [t.model_dump() for t in threads],
+                        "extraction_status": ext.status, "extraction_reason": ext.reason,
+                        "last_summarized_comments": cand.num_comments,
+                        "model_name": cfg.openai_model, "prompt_version": cfg.prompt_version,
+                        "ingested_at": now_iso, "ingested_date": today_cst, "metrics_updated_at": now_iso,
+                    })
+                    processed += 1
 
-                    out, threads = await synthesizer.synthesize_full(
-                        candidate, extraction, pruned.transcript, pruned.node_index, usage
-                    )
-                    upsert_full.append(
-                        {
-                            "id": candidate.item_id,
-                            "source": "hn",
-                            "external_id": candidate.external_id,
-                            "hn_type": candidate.hn_type,
-                            "url": candidate.url,
-                            "discussion_url": candidate.discussion_url,
-                            "domain": candidate.domain,
-                            "author": candidate.author,
-                            "title_original": candidate.title_original,
-                            "original_language": "en",
-                            "title_zh": out.title_zh,
-                            "tldr_zh": out.tldr_zh,
-                            "category": out.category,
-                            "tags": out.tags,
-                            "article_points_zh": out.article_points_zh,
-                            "comment_consensus_zh": out.comment_consensus_zh,
-                            "comment_perspectives": [p.model_dump() for p in out.comment_perspectives],
-                            "featured_threads": [t.model_dump() for t in threads],
-                            "extraction_status": extraction.status,
-                            "extraction_reason": extraction.reason,
-                            "score": candidate.score,
-                            "num_comments": candidate.num_comments,
-                            "last_summarized_comments": candidate.num_comments,
-                            "model_name": config.openai_model,
-                            "prompt_version": config.prompt_version,
-                            "published_at": candidate.published_at,
-                            "ingested_at": now_iso,
-                            "ingested_date": today_cst,
-                            "metrics_updated_at": now_iso,
-                        }
-                    )
-                    new_summarized += 1
-                    llm_items_processed += 1
-
-                elif action == TriageAction.REFRESH_COMMENTS and existing is not None:
+                elif action == TriageAction.REFRESH_COMMENTS and existing:
                     if dry_run:
-                        llm_items_processed += 1
-                        logger.info(
-                            "[DRY-RUN REFRESH] %s (%d -> %dc) | comments=%d nodes",
-                            candidate.item_id,
-                            existing.last_summarized_comments,
-                            candidate.num_comments,
-                            pruned.kept_count,
-                        )
+                        processed += 1
+                        logger.info("[DRY-RUN REFRESH] %s (%d -> %dc) | comments=%d", cand.item_id, existing.last_summarized_comments, cand.num_comments, pruned.kept_count)
                         continue
-
-                    if synthesizer is None:
+                    if not synth:
                         continue
-
-                    out, threads = await synthesizer.synthesize_refresh(
-                        candidate, pruned.transcript, pruned.node_index, usage
-                    )
-                    refresh_comments.append(
-                        {
-                            "id": candidate.item_id,
-                            "comment_consensus_zh": out.comment_consensus_zh,
-                            "comment_perspectives": [p.model_dump() for p in out.comment_perspectives],
-                            "featured_threads": [t.model_dump() for t in threads],
-                            "score": candidate.score,
-                            "num_comments": candidate.num_comments,
-                            "last_summarized_comments": candidate.num_comments,
-                            "comment_refresh_count": existing.comment_refresh_count + 1,
-                            "last_comment_refreshed_at": now_iso,
-                            "metrics_updated_at": now_iso,
-                            "model_name": config.openai_model,
-                            "prompt_version": config.prompt_version,
-                        }
-                    )
-                    comments_refreshed += 1
-                    llm_items_processed += 1
-
+                    out, threads = await synth.synthesize_refresh(cand, pruned.transcript, pruned.node_index, usage)
+                    refresh_comments.append({
+                        **out.model_dump(exclude={"featured_threads"}),
+                        "id": cand.item_id, "featured_threads": [t.model_dump() for t in threads],
+                        "score": cand.score, "num_comments": cand.num_comments,
+                        "last_summarized_comments": cand.num_comments,
+                        "comment_refresh_count": existing.comment_refresh_count + 1,
+                        "last_comment_refreshed_at": now_iso, "metrics_updated_at": now_iso,
+                        "model_name": cfg.openai_model, "prompt_version": cfg.prompt_version,
+                    })
+                    processed += 1
             except Exception as exc:
-                msg = f"{candidate.item_id}: {exc}"
-                logger.exception("Failed processing %s", candidate.item_id)
-                errors.append(msg[:240])
+                logger.exception("Failed processing %s", cand.item_id)
+                errors.append(f"{cand.item_id}: {exc}"[:240])
 
-        finished_at = datetime.now(timezone.utc)
         duration_ms = int((time.monotonic() - t0) * 1000)
-        estimated_cost = round(
-            config.estimate_cost_usd(usage.prompt_tokens, usage.completion_tokens), 6
-        )
+        est_cost = round(cfg.estimate_cost_usd(usage.prompt_tokens, usage.completion_tokens), 6)
+        status = "budget_capped" if budget_capped else ("partial" if errors and (upsert_full or refresh_comments or update_metrics) else ("error" if errors else "ok"))
 
-        status = "ok"
-        if budget_capped:
-            status = "budget_capped"
-        elif errors and (new_summarized > 0 or comments_refreshed > 0 or metrics_updated > 0):
-            status = "partial"
-        elif errors:
-            status = "error"
-
-        if not dry_run and ingest is not None:
+        if not dry_run:
             if upsert_full or refresh_comments or update_metrics:
-                ingest_res = await ingest.post_ingest(
-                    upsert_full=upsert_full,
-                    refresh_comments=refresh_comments,
-                    update_metrics=update_metrics,
-                )
-                logger.info("Ingested batch: %s", ingest_res)
+                r = await http.post(f"{cfg.ingest_api_url}/api/internal/ingest", json={"upsert_full": upsert_full, "refresh_comments": refresh_comments, "update_metrics": update_metrics}, headers=auth_headers, timeout=30.0)
+                r.raise_for_status()
+            r = await http.post(f"{cfg.ingest_api_url}/api/internal/runs", json={
+                "started_at": started_at.isoformat(), "finished_at": datetime.now(timezone.utc).isoformat(),
+                "duration_ms": duration_ms, "status": status, "discovered_count": len(candidates),
+                "new_summarized": len(upsert_full), "comments_refreshed": len(refresh_comments),
+                "metrics_updated": len(update_metrics), "extraction_ok": extract_ok,
+                "extraction_restricted": extract_restricted, "llm_calls": usage.calls,
+                "prompt_tokens": usage.prompt_tokens, "completion_tokens": usage.completion_tokens,
+                "estimated_cost_usd": est_cost, "model_name": cfg.openai_model,
+                "error_summary": "; ".join(errors[:5]) or None,
+            }, headers=auth_headers, timeout=20.0)
+            r.raise_for_status()
 
-            await ingest.post_run(
-                {
-                    "started_at": started_at.isoformat(),
-                    "finished_at": finished_at.isoformat(),
-                    "duration_ms": duration_ms,
-                    "status": status,
-                    "discovered_count": discovered_count,
-                    "new_summarized": new_summarized,
-                    "comments_refreshed": comments_refreshed,
-                    "metrics_updated": metrics_updated,
-                    "extraction_ok": extraction_ok,
-                    "extraction_restricted": extraction_restricted,
-                    "llm_calls": usage.calls,
-                    "prompt_tokens": usage.prompt_tokens,
-                    "completion_tokens": usage.completion_tokens,
-                    "estimated_cost_usd": estimated_cost,
-                    "model_name": config.openai_model,
-                    "error_summary": "; ".join(errors[:5]) if errors else None,
-                }
-            )
-
-        logger.info(
-            "Done (%s) in %.1fs: discovered=%d new=%d refreshed=%d metrics=%d extract=%d/%d llm_calls=%d cost=$%.4f",
-            status,
-            duration_ms / 1000.0,
-            discovered_count,
-            new_summarized,
-            comments_refreshed,
-            metrics_updated,
-            extraction_ok,
-            extraction_restricted,
-            usage.calls,
-            estimated_cost,
-        )
-
+        logger.info("Done (%s) in %.1fs: discovered=%d new=%d refreshed=%d metrics=%d extract=%d/%d llm=%d cost=$%.4f",
+                    status, duration_ms / 1000.0, len(candidates), len(upsert_full), len(refresh_comments),
+                    len(update_metrics), extract_ok, extract_restricted, usage.calls, est_cost)
     return 0 if status != "error" else 1
 
 
 def cli() -> None:
-    parser = argparse.ArgumentParser(description="Hacker News incremental collector & LLM synthesizer")
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Discover HN stories, extract content, and prune comments without calling LLM or Worker",
-    )
-    parser.add_argument(
-        "--limit",
-        type=int,
-        default=None,
-        help="Maximum number of NEW/REFRESH_COMMENTS items to process in this run",
-    )
-    args = parser.parse_args()
-    exit_code = asyncio.run(run_collector(dry_run=args.dry_run, limit=args.limit))
-    sys.exit(exit_code)
+    p = argparse.ArgumentParser(description="Hacker News incremental collector & LLM synthesizer")
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--limit", type=int, default=None)
+    args = p.parse_args()
+    sys.exit(asyncio.run(run_collector(dry_run=args.dry_run, limit=args.limit)))
 
 
 if __name__ == "__main__":

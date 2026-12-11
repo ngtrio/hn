@@ -12,177 +12,110 @@ from .config import CollectorConfig
 from .models import HnCandidate, HnType, RawCommentNode
 
 logger = logging.getLogger(__name__)
-
-ALGOLIA_SEARCH_URL = "https://hn.algolia.com/api/v1/search_by_date"
-ALGOLIA_ITEM_URL = "https://hn.algolia.com/api/v1/items/{item_id}"
-FIREBASE_ITEM_URL = "https://hacker-news.firebaseio.com/v0/item/{item_id}.json"
+ALGOLIA_SEARCH = "https://hn.algolia.com/api/v1/search_by_date"
+ALGOLIA_ITEM = "https://hn.algolia.com/api/v1/items/{}"
+FIREBASE_ITEM = "https://hacker-news.firebaseio.com/v0/item/{}.json"
 
 
 def extract_clean_domain(url: str | None) -> str | None:
     if not url:
         return None
-    try:
-        host = (urlparse(url).hostname or "").lower().strip()
-        if host.startswith("www."):
-            host = host[4:]
-        return host or None
-    except Exception:
-        return None
+    host = (urlparse(url).hostname or "").lower().strip()
+    return host[4:] if host.startswith("www.") else (host or None)
 
 
 def classify_hn_type(tags: list[str], title: str) -> HnType | None:
-    tag_set = set(tags)
-    if "job" in tag_set:
+    s = set(tags)
+    if "job" in s:
         return None
-    if "show_hn" in tag_set or title.startswith("Show HN:"):
+    if "show_hn" in s or title.startswith("Show HN:"):
         return "show_hn"
-    if "ask_hn" in tag_set or title.startswith("Ask HN:"):
+    if "ask_hn" in s or title.startswith("Ask HN:"):
         return "ask_hn"
-    if "poll" in tag_set:
+    if "poll" in s:
         return "poll"
-    if "story" in tag_set:
-        return "story"
-    return None
+    return "story" if "story" in s else None
 
 
-def _iso_from_epoch(epoch: int | float | None) -> str:
-    if not epoch:
-        return datetime.now(timezone.utc).isoformat()
-    return datetime.fromtimestamp(float(epoch), tz=timezone.utc).isoformat()
+def _iso(epoch: int | float | None) -> str:
+    return datetime.fromtimestamp(float(epoch), tz=timezone.utc).isoformat() if epoch else datetime.now(timezone.utc).isoformat()
 
 
-async def _fetch_algolia_query(
-    client: httpx.AsyncClient,
-    tags: str,
-    min_points: int,
-    cutoff_epoch: int,
-) -> list[dict]:
-    params = {
-        "tags": tags,
-        "numericFilters": f"created_at_i>{cutoff_epoch},points>={min_points}",
-        "hitsPerPage": 100,
-    }
-    resp = await client.get(ALGOLIA_SEARCH_URL, params=params, timeout=15.0)
-    resp.raise_for_status()
-    return resp.json().get("hits", [])
+async def discover_candidates(client: httpx.AsyncClient, cfg: CollectorConfig) -> list[HnCandidate]:
+    cutoff = int(time.time()) - cfg.lookback_hours * 3600
 
+    async def query(tags: str, min_pts: int) -> list[dict]:
+        r = await client.get(
+            ALGOLIA_SEARCH,
+            params={"tags": tags, "numericFilters": f"created_at_i>{cutoff},points>={min_pts}", "hitsPerPage": 100},
+            timeout=15.0,
+        )
+        r.raise_for_status()
+        return r.json().get("hits", [])
 
-async def discover_candidates(
-    client: httpx.AsyncClient,
-    config: CollectorConfig,
-) -> list[HnCandidate]:
-    cutoff = int(time.time()) - config.lookback_hours * 3600
-    queries = [
-        _fetch_algolia_query(client, "(story,poll)", config.story_min_points, cutoff),
-        _fetch_algolia_query(client, "show_hn", config.show_hn_min_points, cutoff),
-        _fetch_algolia_query(client, "ask_hn", config.ask_hn_min_points, cutoff),
-    ]
-    results = await asyncio.gather(*queries, return_exceptions=True)
+    batches = await asyncio.gather(
+        query("(story,poll)", cfg.story_min_points),
+        query("show_hn", cfg.show_hn_min_points),
+        query("ask_hn", cfg.ask_hn_min_points),
+        return_exceptions=True,
+    )
 
     dedup: dict[str, HnCandidate] = {}
-    for res in results:
+    for res in batches:
         if isinstance(res, Exception):
-            logger.warning("Algolia discovery query failed: %s", res)
+            logger.warning("Algolia discovery failed: %s", res)
             continue
         for hit in res:
-            object_id = str(hit.get("objectID") or "").strip()
-            title = (hit.get("title") or "").strip()
-            if not object_id or not title:
+            oid, title = str(hit.get("objectID") or "").strip(), (hit.get("title") or "").strip()
+            hn_type = classify_hn_type(hit.get("_tags") or [], title) if oid and title else None
+            if not hn_type:
                 continue
-            hn_type = classify_hn_type(hit.get("_tags") or [], title)
-            if hn_type is None:
-                continue
-
             url = (hit.get("url") or "").strip() or None
-            candidate = HnCandidate(
-                external_id=object_id,
+            cand = HnCandidate(
+                external_id=oid,
                 hn_type=hn_type,
                 title_original=title,
                 url=url,
-                discussion_url=f"https://news.ycombinator.com/item?id={object_id}",
+                discussion_url=f"https://news.ycombinator.com/item?id={oid}",
                 domain=extract_clean_domain(url),
                 author=(hit.get("author") or "").strip() or None,
                 score=int(hit.get("points") or 0),
                 num_comments=int(hit.get("num_comments") or 0),
-                published_at=hit.get("created_at") or _iso_from_epoch(hit.get("created_at_i")),
+                published_at=hit.get("created_at") or _iso(hit.get("created_at_i")),
                 story_text=(hit.get("story_text") or "").strip() or None,
             )
-            existing = dedup.get(object_id)
-            if existing is None or candidate.score > existing.score:
-                dedup[object_id] = candidate
+            if oid not in dedup or cand.score > dedup[oid].score:
+                dedup[oid] = cand
 
-    candidates = list(dedup.values())
-    candidates.sort(key=lambda c: c.published_at, reverse=True)
-    return candidates
+    return sorted(dedup.values(), key=lambda c: c.published_at, reverse=True)
 
 
-def _parse_algolia_comment(raw: dict) -> RawCommentNode | None:
-    cid = str(raw.get("id") or "").strip()
-    author = (raw.get("author") or "").strip()
-    text = (raw.get("text") or "").strip()
-    if not cid or not author or not text:
+def _parse_comment(raw: dict) -> RawCommentNode | None:
+    cid, author, text = str(raw.get("id") or "").strip(), (raw.get("author") or "").strip(), (raw.get("text") or "").strip()
+    if not (cid and author and text):
         return None
-    children: list[RawCommentNode] = []
-    for child in raw.get("children") or []:
-        parsed = _parse_algolia_comment(child)
-        if parsed is not None:
-            children.append(parsed)
-    return RawCommentNode(
-        id=cid,
-        author=author,
-        created_at=raw.get("created_at") or _iso_from_epoch(raw.get("created_at_i")),
-        text=text,
-        children=children,
-    )
+    children = [n for ch in (raw.get("children") or []) if (n := _parse_comment(ch)) is not None]
+    return RawCommentNode(id=cid, author=author, created_at=raw.get("created_at") or _iso(raw.get("created_at_i")), text=text, children=children)
 
 
-async def _fetch_firebase_tree(
-    client: httpx.AsyncClient,
-    external_id: str,
-) -> tuple[str | None, list[RawCommentNode]]:
-    root_resp = await client.get(FIREBASE_ITEM_URL.format(item_id=external_id), timeout=12.0)
-    root_resp.raise_for_status()
-    root = root_resp.json() or {}
-    story_text = (root.get("text") or "").strip() or None
-    kid_ids = (root.get("kids") or [])[:30]
-
-    async def fetch_one(cid: int) -> RawCommentNode | None:
-        try:
-            r = await client.get(FIREBASE_ITEM_URL.format(item_id=cid), timeout=10.0)
-            r.raise_for_status()
-            d = r.json() or {}
-            if d.get("deleted") or d.get("dead") or not d.get("text") or not d.get("by"):
-                return None
-            return RawCommentNode(
-                id=str(d["id"]),
-                author=str(d["by"]),
-                created_at=_iso_from_epoch(d.get("time")),
-                text=str(d["text"]),
-                children=[],
-            )
-        except Exception:
-            return None
-
-    nodes = await asyncio.gather(*(fetch_one(kid) for kid in kid_ids))
-    return story_text, [n for n in nodes if n is not None]
-
-
-async def fetch_comment_tree(
-    client: httpx.AsyncClient,
-    external_id: str,
-) -> tuple[str | None, list[RawCommentNode]]:
-    """Fetch nested HN comment tree from Algolia, falling back to Firebase on failure."""
+async def fetch_comment_tree(client: httpx.AsyncClient, external_id: str) -> tuple[str | None, list[RawCommentNode]]:
     try:
-        resp = await client.get(ALGOLIA_ITEM_URL.format(item_id=external_id), timeout=15.0)
-        resp.raise_for_status()
-        data = resp.json() or {}
-        story_text = (data.get("text") or "").strip() or None
-        children: list[RawCommentNode] = []
-        for raw_child in data.get("children") or []:
-            parsed = _parse_algolia_comment(raw_child)
-            if parsed is not None:
-                children.append(parsed)
-        return story_text, children
+        r = await client.get(ALGOLIA_ITEM.format(external_id), timeout=15.0)
+        r.raise_for_status()
+        d = r.json() or {}
+        return (d.get("text") or "").strip() or None, [n for c in (d.get("children") or []) if (n := _parse_comment(c)) is not None]
     except Exception as exc:
         logger.warning("Algolia items/%s failed (%s), falling back to Firebase", external_id, exc)
-        return await _fetch_firebase_tree(client, external_id)
+        root = (await client.get(FIREBASE_ITEM.format(external_id), timeout=12.0)).json() or {}
+
+        async def fetch_kid(kid: int) -> RawCommentNode | None:
+            try:
+                d = (await client.get(FIREBASE_ITEM.format(kid), timeout=10.0)).json() or {}
+                if d.get("deleted") or d.get("dead") or not d.get("text") or not d.get("by"):
+                    return None
+                return RawCommentNode(id=str(d["id"]), author=str(d["by"]), created_at=_iso(d.get("time")), text=str(d["text"]))
+            except Exception:
+                return None
+
+        kids = await asyncio.gather(*(fetch_kid(k) for k in (root.get("kids") or [])[:30]))
+        return (root.get("text") or "").strip() or None, [n for n in kids if n is not None]

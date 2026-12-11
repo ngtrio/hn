@@ -1,51 +1,36 @@
-const SHANGHAI_TZ = 'Asia/Shanghai'
+const SHANGHAI_FMT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+})
 
-function toShanghaiDateParts(iso: string): { date: string; time: string } {
+function shanghaiParts(iso: string) {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return { date: iso.slice(0, 10), time: '' }
-  const fmt = new Intl.DateTimeFormat('en-CA', {
-    timeZone: SHANGHAI_TZ,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  })
-  const parts = Object.fromEntries(fmt.formatToParts(d).map((p) => [p.type, p.value]))
-  return {
-    date: `${parts.year}-${parts.month}-${parts.day}`,
-    time: `${parts.hour}:${parts.minute}`,
-  }
+  const p = Object.fromEntries(SHANGHAI_FMT.formatToParts(d).map((x) => [x.type, x.value]))
+  return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` }
 }
 
-export function formatTimeHM(iso: string): string {
-  return toShanghaiDateParts(iso).time
-}
-
-export function formatDateTime(iso: string): string {
-  const { date, time } = toShanghaiDateParts(iso)
+export const formatTimeHM = (iso: string) => shanghaiParts(iso).time
+export const formatDateTime = (iso: string) => {
+  const { date, time } = shanghaiParts(iso)
   return time ? `${date} ${time}` : date
 }
 
 export function formatDateGroupLabel(dateStr: string): string {
-  const now = new Date()
-  const today = toShanghaiDateParts(now.toISOString()).date
-  const yesterday = toShanghaiDateParts(
-    new Date(now.getTime() - 24 * 3600 * 1000).toISOString(),
-  ).date
-  if (dateStr === today) return `${dateStr} · 今日`
-  if (dateStr === yesterday) return `${dateStr} · 昨日`
+  const now = Date.now()
+  if (dateStr === shanghaiParts(new Date(now).toISOString()).date) return `${dateStr} · 今日`
+  if (dateStr === shanghaiParts(new Date(now - 86400_000).toISOString()).date) return `${dateStr} · 昨日`
   return dateStr
 }
 
 export function formatRelativeAge(iso: string): string {
   const ts = new Date(iso).getTime()
   if (Number.isNaN(ts)) return ''
-  const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60000))
-  if (diffMin < 1) return '刚刚'
-  if (diffMin < 60) return `${diffMin}m`
-  const diffHr = Math.floor(diffMin / 60)
-  if (diffHr < 24) return `${diffHr}h`
-  return `${Math.floor(diffHr / 24)}d`
+  const m = Math.max(0, Math.floor((Date.now() - ts) / 60000))
+  return m < 1 ? '刚刚' : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`
 }
