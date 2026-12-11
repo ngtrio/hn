@@ -36,7 +36,7 @@ function CommentNode({
           {isClosed ? '[+]' : '[−]'}
         </button>
         <span className="hn-author">@{node.author}</span>
-        {age && <span className="tnum">{age}</span>}
+        {age && <span className="tnum" title={formatDateTime(node.created_at ?? '')} suppressHydrationWarning>{age}</span>}
         {isClosed && <span>({replies.length + 1} 条已折叠)</span>}
       </div>
       {!isClosed && (

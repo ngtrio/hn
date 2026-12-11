@@ -15,11 +15,6 @@ function shanghaiParts(iso: string) {
   return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` }
 }
 
-export const formatMonthDayTime = (iso: string) => {
-  const { date, time } = shanghaiParts(iso)
-  const md = date.length >= 10 ? date.slice(5) : date
-  return time ? `${md} ${time}` : md
-}
 export const formatDateTime = (iso: string) => {
   const { date, time } = shanghaiParts(iso)
   return time ? `${date} ${time}` : date
@@ -36,5 +31,5 @@ export function formatRelativeAge(iso: string): string {
   const ts = new Date(iso).getTime()
   if (Number.isNaN(ts)) return ''
   const m = Math.max(0, Math.floor((Date.now() - ts) / 60000))
-  return m < 1 ? '刚刚' : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`
+  return m < 1 ? '<1m' : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`
 }
