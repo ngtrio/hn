@@ -9,8 +9,8 @@
     "preview": "vite preview --port 4173",
     "deploy": "pnpm build && wrangler deploy",
     "cf-typegen": "wrangler types",
-    "db:migrate:local": "wrangler d1 migrations apply hn-feed-db --local",
-    "db:migrate:remote": "wrangler d1 migrations apply hn-feed-db --remote"
+    "db:migrate:local": "wrangler d1 migrations apply hn --local",
+    "db:migrate:remote": "wrangler d1 migrations apply hn --remote"
   },
   "dependencies": {
     "@tanstack/react-router": "^1.170.0",

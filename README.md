@@ -65,7 +65,7 @@ uv --directory collector run pytest -v
 1. 在 Cloudflare 创建 D1 数据库并把 `database_id` 填回 `web/wrangler.jsonc`：
    ```bash
    cd web
-   pnpm exec wrangler d1 create hn-feed-db
+   pnpm exec wrangler d1 create hn
    pnpm db:migrate:remote
    pnpm exec wrangler secret put INGEST_API_TOKEN
    pnpm deploy

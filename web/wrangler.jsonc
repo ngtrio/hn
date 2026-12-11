@@ -1,17 +1,26 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "hn-feed",
+  "name": "hn",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
   "main": "@tanstack/react-start/server-entry",
   "observability": {
     "enabled": true
   },
+  "routes": [
+    {
+      "pattern": "hn.ngtrio.com",
+      "custom_domain": true
+    }
+  ],
+  "vars": {
+    "SITE_URL": "https://hn.ngtrio.com"
+  },
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "hn-feed-db",
-      "database_id": "local-dev-placeholder",
+      "database_name": "hn",
+      "database_id": "db6e3e3c-b9dc-4fec-9a59-f81912f7046f",
       "migrations_dir": "migrations"
     }
   ]
