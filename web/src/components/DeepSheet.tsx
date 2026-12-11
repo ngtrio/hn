@@ -64,7 +64,7 @@ export function DeepSheet({
   const [progress, setProgress] = useState(0)
   const [stance, setStance] = useState<'all' | Stance>('all')
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
-  const [showEn, setShowEn] = useState(false)
+  const [showEn, setShowEn] = useState(true)
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
