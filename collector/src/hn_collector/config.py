@@ -55,6 +55,23 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
+def _env_opt_float(name: str) -> float | None:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return None
+    try:
+        return float(raw)
+    except ValueError:
+        return None
+
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    raw = os.environ.get(name, "").strip().lower()
+    if not raw:
+        return default
+    return raw in {"1", "true", "yes", "on"}
+
+
 @dataclass(frozen=True)
 class CollectorConfig:
     ingest_api_url: str
@@ -62,6 +79,9 @@ class CollectorConfig:
     openai_api_key: str
     openai_base_url: str
     openai_model: str
+    openai_stream: bool
+    openai_reasoning_effort: str | None
+    openai_temperature: float | None
     github_token: str | None
     story_min_points: int
     show_hn_min_points: int
@@ -85,6 +105,9 @@ class CollectorConfig:
             openai_api_key=os.environ.get("OPENAI_API_KEY", "").strip(),
             openai_base_url=os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/"),
             openai_model=os.environ.get("OPENAI_MODEL", "gpt-4o-mini").strip(),
+            openai_stream=_env_bool("OPENAI_STREAM", False),
+            openai_reasoning_effort=os.environ.get("OPENAI_REASONING_EFFORT", "").strip() or None,
+            openai_temperature=_env_opt_float("OPENAI_TEMPERATURE"),
             github_token=os.environ.get("GITHUB_TOKEN", "").strip() or None,
             story_min_points=_env_int("STORY_MIN_POINTS", 100),
             show_hn_min_points=_env_int("SHOW_HN_MIN_POINTS", 50),

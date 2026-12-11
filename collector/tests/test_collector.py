@@ -5,10 +5,13 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
+from types import SimpleNamespace
+
 from hn_collector.comment_pruner import prune_comments
+from hn_collector.config import CollectorConfig
 from hn_collector.extractor import clean_html_text, extract_article
 from hn_collector.hn_client import classify_hn_type, extract_clean_domain
-from hn_collector.llm import hydrate_featured_threads
+from hn_collector.llm import LlmSynthesizer, LlmUsage, hydrate_featured_threads
 from hn_collector.models import (
     ExistingItemState,
     HnCandidate,
@@ -162,3 +165,83 @@ def test_hn_classification_and_extractor_degradation() -> None:
             assert "Postgres" in res_text.text
 
     asyncio.run(check_extract())
+
+
+def _make_config(**overrides) -> CollectorConfig:
+    base = dict(
+        ingest_api_url="http://localhost:4173",
+        ingest_api_token="test-token",
+        openai_api_key="test-key",
+        openai_base_url="https://api.openai.com/v1",
+        openai_model="gpt-5-mini",
+        openai_stream=False,
+        openai_reasoning_effort=None,
+        openai_temperature=None,
+        github_token=None,
+        story_min_points=100,
+        show_hn_min_points=50,
+        ask_hn_min_points=50,
+        lookback_hours=48,
+        max_llm_calls_per_run=20,
+        max_llm_calls_per_day=120,
+        max_daily_cost_usd=0.50,
+        input_cost_per_1m=None,
+        output_cost_per_1m=None,
+    )
+    base.update(overrides)
+    return CollectorConfig(**base)
+
+
+def test_llm_optional_params_and_streaming() -> None:
+    # 1. Default: neither temperature nor reasoning_effort is sent
+    synth_default = LlmSynthesizer(_make_config())
+    kw_default = synth_default._build_completion_kwargs([{"role": "user", "content": "hi"}])
+    assert "temperature" not in kw_default
+    assert "reasoning_effort" not in kw_default
+    assert "stream" not in kw_default
+
+    # 2. Explicit temperature + reasoning_effort + stream
+    synth_opts = LlmSynthesizer(
+        _make_config(openai_stream=True, openai_reasoning_effort="low", openai_temperature=0.2)
+    )
+    kw_opts = synth_opts._build_completion_kwargs([{"role": "user", "content": "hi"}], stream=True)
+    assert kw_opts["temperature"] == 0.2
+    assert kw_opts["reasoning_effort"] == "low"
+    assert kw_opts["stream"] is True
+    assert kw_opts["stream_options"] == {"include_usage": True}
+
+    # 3. Streaming reassembles chunks and captures usage
+    async def fake_stream():
+        yield SimpleNamespace(
+            choices=[SimpleNamespace(delta=SimpleNamespace(content='{"comment_consensus_zh": "好'))],
+            usage=None,
+        )
+        yield SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    delta=SimpleNamespace(
+                        content='评", "comment_perspectives": [], "featured_threads": []}'
+                    )
+                )
+            ],
+            usage=None,
+        )
+        yield SimpleNamespace(
+            choices=[],
+            usage=SimpleNamespace(prompt_tokens=321, completion_tokens=45),
+        )
+
+    async def fake_create(**_kwargs):
+        return fake_stream()
+
+    synth_opts.client.chat.completions.create = fake_create  # type: ignore[method-assign]
+    usage = LlmUsage()
+
+    async def run_stream() -> str:
+        return await synth_opts._complete_once([{"role": "user", "content": "hi"}], usage)
+
+    raw = asyncio.run(run_stream())
+    assert '"comment_consensus_zh": "好评"' in raw
+    assert usage.calls == 1
+    assert usage.prompt_tokens == 321
+    assert usage.completion_tokens == 45

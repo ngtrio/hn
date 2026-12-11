@@ -4,9 +4,9 @@ import json
 import logging
 import re
 from dataclasses import dataclass
-from typing import TypeVar
+from typing import Any, TypeVar
 
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, BadRequestError
 from pydantic import BaseModel, ValidationError
 
 from .config import CollectorConfig
@@ -88,12 +88,75 @@ def hydrate_featured_threads(
 class LlmSynthesizer:
     def __init__(self, config: CollectorConfig) -> None:
         self.config = config
+        timeout = 120.0 if (config.openai_stream or config.openai_reasoning_effort) else 60.0
         self.client = AsyncOpenAI(
             api_key=config.openai_api_key,
             base_url=config.openai_base_url,
-            timeout=60.0,
+            timeout=timeout,
             max_retries=2,
         )
+
+    def _build_completion_kwargs(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        stream: bool = False,
+        include_stream_usage: bool = True,
+    ) -> dict[str, Any]:
+        kwargs: dict[str, Any] = {
+            "model": self.config.openai_model,
+            "messages": messages,
+            "response_format": {"type": "json_object"},
+        }
+        if self.config.openai_temperature is not None:
+            kwargs["temperature"] = self.config.openai_temperature
+        if self.config.openai_reasoning_effort:
+            kwargs["reasoning_effort"] = self.config.openai_reasoning_effort
+        if stream:
+            kwargs["stream"] = True
+            if include_stream_usage:
+                kwargs["stream_options"] = {"include_usage": True}
+        return kwargs
+
+    async def _complete_once(
+        self,
+        messages: list[dict[str, str]],
+        usage: LlmUsage,
+    ) -> str:
+        if not self.config.openai_stream:
+            kwargs = self._build_completion_kwargs(messages, stream=False)
+            resp = await self.client.chat.completions.create(**kwargs)
+            usage.calls += 1
+            if resp.usage:
+                usage.prompt_tokens += int(resp.usage.prompt_tokens or 0)
+                usage.completion_tokens += int(resp.usage.completion_tokens or 0)
+            return resp.choices[0].message.content or ""
+
+        kwargs = self._build_completion_kwargs(messages, stream=True, include_stream_usage=True)
+        try:
+            stream = await self.client.chat.completions.create(**kwargs)
+        except BadRequestError as exc:
+            if "stream_options" not in str(exc).lower():
+                raise
+            logger.debug("Endpoint rejected stream_options, retrying stream without it")
+            kwargs = self._build_completion_kwargs(
+                messages, stream=True, include_stream_usage=False
+            )
+            stream = await self.client.chat.completions.create(**kwargs)
+
+        usage.calls += 1
+        parts: list[str] = []
+        async for chunk in stream:
+            if getattr(chunk, "usage", None):
+                usage.prompt_tokens += int(chunk.usage.prompt_tokens or 0)
+                usage.completion_tokens += int(chunk.usage.completion_tokens or 0)
+            choices = getattr(chunk, "choices", None) or []
+            if choices:
+                delta = getattr(choices[0], "delta", None)
+                text = getattr(delta, "content", None) if delta is not None else None
+                if text:
+                    parts.append(text)
+        return "".join(parts)
 
     async def _call_json(
         self,
@@ -108,18 +171,7 @@ class LlmSynthesizer:
         ]
         last_error: Exception | None = None
         for attempt in range(2):
-            resp = await self.client.chat.completions.create(
-                model=self.config.openai_model,
-                messages=messages,  # type: ignore[arg-type]
-                response_format={"type": "json_object"},
-                temperature=0.2,
-            )
-            usage.calls += 1
-            if resp.usage:
-                usage.prompt_tokens += int(resp.usage.prompt_tokens or 0)
-                usage.completion_tokens += int(resp.usage.completion_tokens or 0)
-
-            content = resp.choices[0].message.content or ""
+            content = await self._complete_once(messages, usage)
             try:
                 parsed = json.loads(strip_json_fences(content))
                 return schema_cls.model_validate(parsed)
