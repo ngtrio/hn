@@ -84,7 +84,7 @@ export function WireList({
                         {item.hn_type === 'ask_hn' && <span className="wr-badge">ASK</span>}
                         {item.extraction_status === 'restricted' && <span className="wr-warn">仅评论</span>}
                         <span>{item.domain || 'HN'}</span>
-                        <Time iso={item.published_at} style={{ marginLeft: 'auto' }} />
+                        <Time iso={item.published_at} tipAlign="right" style={{ marginLeft: 'auto' }} />
                       </div>
                     </div>
                     <button

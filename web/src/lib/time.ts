@@ -7,7 +7,6 @@ const SHANGHAI_FMT = new Intl.DateTimeFormat('en-CA', {
   day: '2-digit',
   hour: '2-digit',
   minute: '2-digit',
-  second: '2-digit',
   hourCycle: 'h23',
 })
 
@@ -15,18 +14,23 @@ function shanghaiParts(d: Date) {
   return Object.fromEntries(SHANGHAI_FMT.formatToParts(d).map((x) => [x.type, x.value]))
 }
 
-export function formatRfc3339(iso: string, local = false): string {
+function formatUtcOffset(offsetMinutes: number): string {
+  if (offsetMinutes === 0) return 'UTC'
+  const sign = offsetMinutes > 0 ? '+' : '-'
+  const abs = Math.abs(offsetMinutes)
+  const h = Math.floor(abs / 60)
+  const m = abs % 60
+  return m === 0 ? `UTC${sign}${h}` : `UTC${sign}${h}:${pad2(m)}`
+}
+
+export function formatDateTimeTz(iso: string, local = false): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
   if (local && typeof window !== 'undefined') {
-    const off = -d.getTimezoneOffset()
-    const sign = off >= 0 ? '+' : '-'
-    const abs = Math.abs(off)
-    const tz = off === 0 ? 'Z' : `${sign}${pad2(Math.floor(abs / 60))}:${pad2(abs % 60)}`
-    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}${tz}`
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())} ${formatUtcOffset(-d.getTimezoneOffset())}`
   }
   const p = shanghaiParts(d)
-  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}+08:00`
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute} UTC+8`
 }
 
 export function formatDateGroupLabel(dateStr: string): string {

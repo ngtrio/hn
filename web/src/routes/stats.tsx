@@ -48,7 +48,7 @@ function StatsPage() {
             <h1 className="sheet-h1">同步状态与 Token 监控</h1>
           </div>
           <div className="tnum muted" style={{ fontSize: '11.5px' }}>
-            最近同步：{s.lastRun ? <Time iso={s.lastRun.finished_at} mode="rfc3339" /> : '暂无运行记录'}
+            最近同步：{s.lastRun ? <Time iso={s.lastRun.finished_at} mode="full" /> : '暂无运行记录'}
           </div>
         </div>
 
@@ -77,7 +77,7 @@ function StatsPage() {
               <tbody>
                 {s.recentRuns.map((run) => (
                   <tr key={run.id} title={run.error_summary ?? undefined}>
-                    <td><Time iso={run.started_at} mode="rfc3339" /></td>
+                    <td><Time iso={run.started_at} mode="full" /></td>
                     <td><span className={`status-pill ${run.status}`}>{run.status}</span></td>
                     <td>{(run.duration_ms / 1000).toFixed(1)}s</td>
                     <td>{run.discovered_count}</td><td>{run.new_summarized}</td><td>{run.comments_refreshed}</td>

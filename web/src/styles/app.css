@@ -118,6 +118,10 @@ body { background: var(--paper-flat); color: var(--ink); font-family: var(--font
 .nav-btn.active { color: var(--accent); font-weight: 650; }
 .nav-btn.xs { padding: 0 4px; font-size: 10.5px; }
 .kbd { font-family: var(--font-mono); font-size: 10px; padding: 0 4px; border: 1px solid var(--line); background: var(--paper-flat); color: var(--ink-3); }
+.time-tip { position: relative; cursor: default; }
+.time-tip[data-tip]::after { content: attr(data-tip); position: absolute; z-index: 50; bottom: calc(100% + 5px); left: 0; padding: 3px 7px; background: var(--ink); color: var(--paper-flat); font-family: var(--font-mono); font-size: 11px; font-weight: 500; line-height: 1.3; white-space: nowrap; pointer-events: none; opacity: 0; transform: translateY(2px); transition: opacity 70ms ease, transform 70ms ease; }
+.time-tip.tip-right[data-tip]::after { left: auto; right: 0; top: calc(100% + 5px); bottom: auto; transform: translateY(-2px); }
+.time-tip[data-tip]:hover::after { opacity: 1; transform: translateY(0); }
 
 .band-split { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--line); }
 .band-cell { padding: 16px 24px; }
