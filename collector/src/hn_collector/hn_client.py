@@ -14,7 +14,6 @@ from .models import HnCandidate, HnType, RawCommentNode
 logger = logging.getLogger(__name__)
 ALGOLIA_SEARCH = "https://hn.algolia.com/api/v1/search_by_date"
 ALGOLIA_ITEM = "https://hn.algolia.com/api/v1/items/{}"
-FIREBASE_ITEM = "https://hacker-news.firebaseio.com/v0/item/{}.json"
 
 
 def extract_clean_domain(url: str | None) -> str | None:
@@ -99,23 +98,7 @@ def _parse_comment(raw: dict) -> RawCommentNode | None:
 
 
 async def fetch_comment_tree(client: httpx.AsyncClient, external_id: str) -> tuple[str | None, list[RawCommentNode]]:
-    try:
-        r = await client.get(ALGOLIA_ITEM.format(external_id), timeout=15.0)
-        r.raise_for_status()
-        d = r.json() or {}
-        return (d.get("text") or "").strip() or None, [n for c in (d.get("children") or []) if (n := _parse_comment(c)) is not None]
-    except Exception as exc:
-        logger.warning("Algolia items/%s failed (%s), falling back to Firebase", external_id, exc)
-        root = (await client.get(FIREBASE_ITEM.format(external_id), timeout=12.0)).json() or {}
-
-        async def fetch_kid(kid: int) -> RawCommentNode | None:
-            try:
-                d = (await client.get(FIREBASE_ITEM.format(kid), timeout=10.0)).json() or {}
-                if d.get("deleted") or d.get("dead") or not d.get("text") or not d.get("by"):
-                    return None
-                return RawCommentNode(id=str(d["id"]), author=str(d["by"]), created_at=_iso(d.get("time")), text=str(d["text"]))
-            except Exception:
-                return None
-
-        kids = await asyncio.gather(*(fetch_kid(k) for k in (root.get("kids") or [])[:30]))
-        return (root.get("text") or "").strip() or None, [n for n in kids if n is not None]
+    r = await client.get(ALGOLIA_ITEM.format(external_id), timeout=15.0)
+    r.raise_for_status()
+    d = r.json() or {}
+    return (d.get("text") or "").strip() or None, [n for c in (d.get("children") or []) if (n := _parse_comment(c)) is not None]

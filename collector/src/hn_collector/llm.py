@@ -1,13 +1,11 @@
 from __future__ import annotations
 
 import json
-import logging
-import re
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
 from openai import AsyncOpenAI
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from .config import CollectorConfig
 from .models import (
@@ -15,9 +13,7 @@ from .models import (
     LlmFullOutput, LlmRefreshOutput, LlmThreadNodePick, RawCommentNode,
 )
 
-logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
-_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 
 FULL_SYSTEM_PROMPT = """You are a senior Chinese technical editor curating Hacker News for engineers. Output STRICT valid JSON only (no markdown fences).
 Rules:
@@ -82,17 +78,8 @@ class LlmSynthesizer:
         return resp.choices[0].message.content or ""
 
     async def _call_json(self, system: str, user: str, schema: type[T], usage: LlmUsage) -> T:
-        msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
-        last_err: Exception | None = None
-        for attempt in range(2):
-            raw = await self._complete_once(msgs, usage)
-            try:
-                return schema.model_validate(json.loads(_FENCE_RE.sub("", raw.strip()).strip()))
-            except (json.JSONDecodeError, ValidationError) as exc:
-                last_err = exc
-                logger.warning("LLM JSON validation failed (attempt %d): %s", attempt + 1, exc)
-                msgs += [{"role": "assistant", "content": raw}, {"role": "user", "content": f"Validation error: {exc}. Return ONLY valid JSON."}]
-        raise last_err  # type: ignore[misc]
+        raw = await self._complete_once([{"role": "system", "content": system}, {"role": "user", "content": user}], usage)
+        return schema.model_validate(json.loads(raw))
 
     async def synthesize_full(
         self, c: HnCandidate, ext: ExtractionResult, transcript: str,

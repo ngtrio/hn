@@ -64,9 +64,7 @@ async def run_collector(*, dry_run: bool = False, limit: int | None = None) -> i
             nonlocal budget_capped
             if processed >= max_llm:
                 return False
-            calls = state.budget_24h.llm_calls + usage.calls
-            cost = state.budget_24h.estimated_cost_usd + cfg.estimate_cost_usd(usage.prompt_tokens, usage.completion_tokens)
-            if calls >= cfg.max_llm_calls_per_day or cost >= cfg.max_daily_cost_usd:
+            if state.budget_24h.llm_calls + usage.calls >= cfg.max_llm_calls_per_day:
                 budget_capped = True
                 return False
             return True
@@ -131,7 +129,6 @@ async def run_collector(*, dry_run: bool = False, limit: int | None = None) -> i
                 errors.append(f"{cand.item_id}: {exc}"[:240])
 
         duration_ms = int((time.monotonic() - t0) * 1000)
-        est_cost = round(cfg.estimate_cost_usd(usage.prompt_tokens, usage.completion_tokens), 6)
         status = "budget_capped" if budget_capped else ("partial" if errors and (upsert_full or refresh_comments or update_metrics) else ("error" if errors else "ok"))
 
         if not dry_run:
@@ -145,14 +142,13 @@ async def run_collector(*, dry_run: bool = False, limit: int | None = None) -> i
                 "metrics_updated": len(update_metrics), "extraction_ok": extract_ok,
                 "extraction_restricted": extract_restricted, "llm_calls": usage.calls,
                 "prompt_tokens": usage.prompt_tokens, "completion_tokens": usage.completion_tokens,
-                "estimated_cost_usd": est_cost, "model_name": cfg.openai_model,
-                "error_summary": "; ".join(errors[:5]) or None,
+                "model_name": cfg.openai_model, "error_summary": "; ".join(errors[:5]) or None,
             }, headers=auth_headers, timeout=20.0)
             r.raise_for_status()
 
-        logger.info("Done (%s) in %.1fs: discovered=%d new=%d refreshed=%d metrics=%d extract=%d/%d llm=%d cost=$%.4f",
+        logger.info("Done (%s) in %.1fs: discovered=%d new=%d refreshed=%d metrics=%d extract=%d/%d llm=%d tokens=%d/%d",
                     status, duration_ms / 1000.0, len(candidates), len(upsert_full), len(refresh_comments),
-                    len(update_metrics), extract_ok, extract_restricted, usage.calls, est_cost)
+                    len(update_metrics), extract_ok, extract_restricted, usage.calls, usage.prompt_tokens, usage.completion_tokens)
     return 0 if status != "error" else 1
 
 

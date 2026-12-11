@@ -6,9 +6,11 @@ import { formatDateTime } from '~/lib/time'
 
 export const Route = createFileRoute('/stats')({
   loader: () => fetchStatsSummary(),
-  head: () => ({ meta: [{ title: '同步与成本监控 — HN 深度电讯' }] }),
+  head: () => ({ meta: [{ title: '同步与 Token 监控 — HN 深度电讯' }] }),
   component: StatsPage,
 })
+
+const fmtTok = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M` : `${(n / 1000).toFixed(1)}k`)
 
 function StatsPage() {
   const s = Route.useLoaderData()
@@ -19,8 +21,8 @@ function StatsPage() {
   const cards = [
     { k: '站内总归档', v: String(s.totalItems), sub: `近 24h +${s.items24h} · 近 7d +${s.items7d}` },
     { k: '7 日正文抓取率', v: rate, sub: `成功 ${s.extractionOk7d} · 受限降级 ${s.extractionRestricted7d}` },
-    { k: '近 24h LLM 调用', v: String(s.llmCalls24h), sub: `${(s.promptTokens24h / 1000).toFixed(1)}k in / ${(s.completionTokens24h / 1000).toFixed(1)}k out` },
-    { k: '估算费用 (USD)', v: `$${s.cost30dUsd.toFixed(4)}`, sub: `24h $${s.cost24hUsd.toFixed(4)} · 7d $${s.cost7dUsd.toFixed(4)}` },
+    { k: '近 24h LLM 调用', v: String(s.llmCalls24h), sub: `${fmtTok(s.promptTokens24h)} in / ${fmtTok(s.completionTokens24h)} out` },
+    { k: '30 日 Token 消耗', v: fmtTok(s.tokens30d), sub: `24h ${fmtTok(s.tokens24h)} · 7d ${fmtTok(s.tokens7d)}` },
   ]
 
   return (
@@ -43,7 +45,7 @@ function StatsPage() {
             <div className="tnum muted" style={{ fontSize: '11px', marginBottom: '4px' }}>
               PIPELINE OBSERVABILITY · CLOUDFLARE D1 + GITHUB ACTIONS
             </div>
-            <h1 className="sheet-h1">同步状态与 LLM 成本监控</h1>
+            <h1 className="sheet-h1">同步状态与 Token 监控</h1>
           </div>
           <div className="tnum muted" style={{ fontSize: '11.5px' }}>
             最近同步：{s.lastRun ? formatDateTime(s.lastRun.finished_at) : '暂无运行记录'}
@@ -69,7 +71,7 @@ function StatsPage() {
               <thead>
                 <tr>
                   <th>开始时间 (CST)</th><th>状态</th><th>耗时</th><th>发现</th><th>新增</th>
-                  <th>二次刷新</th><th>热度更新</th><th>抓取 OK/限</th><th>LLM</th><th>费用</th><th>模型</th>
+                  <th>二次刷新</th><th>热度更新</th><th>抓取 OK/限</th><th>LLM</th><th>Tokens (in/out)</th><th>模型</th>
                 </tr>
               </thead>
               <tbody>
@@ -80,7 +82,7 @@ function StatsPage() {
                     <td>{(run.duration_ms / 1000).toFixed(1)}s</td>
                     <td>{run.discovered_count}</td><td>{run.new_summarized}</td><td>{run.comments_refreshed}</td>
                     <td>{run.metrics_updated}</td><td>{run.extraction_ok}/{run.extraction_restricted}</td>
-                    <td>{run.llm_calls}</td><td>${run.estimated_cost_usd.toFixed(4)}</td>
+                    <td>{run.llm_calls}</td><td>{fmtTok(run.prompt_tokens)} / {fmtTok(run.completion_tokens)}</td>
                     <td className="muted">{run.model_name || '—'}</td>
                   </tr>
                 ))}

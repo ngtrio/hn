@@ -128,12 +128,12 @@ export async function getInternalState(db: D1Database, ids: string[], budgetWind
   }
   const cutoff = new Date(Date.now() - budgetWindowHours * 3600_000).toISOString()
   const budget = await db
-    .prepare('SELECT COALESCE(SUM(llm_calls), 0) AS llm_calls, COALESCE(SUM(estimated_cost_usd), 0.0) AS estimated_cost_usd FROM sync_runs WHERE started_at >= ?')
+    .prepare('SELECT COALESCE(SUM(llm_calls), 0) AS llm_calls FROM sync_runs WHERE started_at >= ?')
     .bind(cutoff)
-    .first<{ llm_calls: number; estimated_cost_usd: number }>()
+    .first<{ llm_calls: number }>()
   return {
     items,
-    budget_24h: { llm_calls: Number(budget?.llm_calls ?? 0), estimated_cost_usd: Number(budget?.estimated_cost_usd ?? 0) },
+    budget_24h: { llm_calls: Number(budget?.llm_calls ?? 0) },
   }
 }
 
@@ -208,13 +208,13 @@ export async function ingestBatch(db: D1Database, payload: IngestBatchPayload) {
 export async function recordSyncRun(db: D1Database, r: SyncRunInput): Promise<void> {
   await db
     .prepare(
-      `INSERT INTO sync_runs (started_at,finished_at,duration_ms,status,discovered_count,new_summarized,comments_refreshed,metrics_updated,extraction_ok,extraction_restricted,llm_calls,prompt_tokens,completion_tokens,estimated_cost_usd,model_name,error_summary)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO sync_runs (started_at,finished_at,duration_ms,status,discovered_count,new_summarized,comments_refreshed,metrics_updated,extraction_ok,extraction_restricted,llm_calls,prompt_tokens,completion_tokens,model_name,error_summary)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     )
     .bind(
       r.started_at, r.finished_at, r.duration_ms, r.status, r.discovered_count, r.new_summarized, r.comments_refreshed,
       r.metrics_updated, r.extraction_ok, r.extraction_restricted, r.llm_calls, r.prompt_tokens, r.completion_tokens,
-      r.estimated_cost_usd, r.model_name, r.error_summary,
+      r.model_name, r.error_summary,
     )
     .run()
 }
@@ -224,18 +224,19 @@ export async function getStatsSummary(db: D1Database): Promise<StatsSummary> {
   const [iso24h, iso7d, iso30d] = [24, 168, 720].map((h) => new Date(now - h * 3600_000).toISOString())
   const [itemRes, runAggRes, recentRes] = await db.batch([
     db.prepare(`SELECT COUNT(*) AS total, SUM(CASE WHEN ingested_at>=? THEN 1 ELSE 0 END) AS i24, SUM(CASE WHEN ingested_at>=? THEN 1 ELSE 0 END) AS i7, SUM(CASE WHEN ingested_at>=? AND extraction_status!='restricted' THEN 1 ELSE 0 END) AS ok7, SUM(CASE WHEN ingested_at>=? AND extraction_status='restricted' THEN 1 ELSE 0 END) AS res7 FROM items`).bind(iso24h, iso7d, iso7d, iso7d),
-    db.prepare(`SELECT COALESCE(SUM(CASE WHEN started_at>=? THEN llm_calls ELSE 0 END),0) AS calls24, COALESCE(SUM(CASE WHEN started_at>=? THEN prompt_tokens ELSE 0 END),0) AS pin24, COALESCE(SUM(CASE WHEN started_at>=? THEN completion_tokens ELSE 0 END),0) AS pout24, COALESCE(SUM(CASE WHEN started_at>=? THEN estimated_cost_usd ELSE 0 END),0.0) AS c24, COALESCE(SUM(CASE WHEN started_at>=? THEN estimated_cost_usd ELSE 0 END),0.0) AS c7, COALESCE(SUM(estimated_cost_usd),0.0) AS c30 FROM sync_runs WHERE started_at>=?`).bind(iso24h, iso24h, iso24h, iso24h, iso7d, iso30d),
-    db.prepare('SELECT * FROM sync_runs ORDER BY started_at DESC LIMIT 20'),
+    db.prepare(`SELECT COALESCE(SUM(CASE WHEN started_at>=? THEN llm_calls ELSE 0 END),0) AS calls24, COALESCE(SUM(CASE WHEN started_at>=? THEN prompt_tokens ELSE 0 END),0) AS pin24, COALESCE(SUM(CASE WHEN started_at>=? THEN completion_tokens ELSE 0 END),0) AS pout24, COALESCE(SUM(CASE WHEN started_at>=? THEN prompt_tokens+completion_tokens ELSE 0 END),0) AS t7, COALESCE(SUM(prompt_tokens+completion_tokens),0) AS t30 FROM sync_runs WHERE started_at>=?`).bind(iso24h, iso24h, iso24h, iso7d, iso30d),
+    db.prepare('SELECT id,started_at,finished_at,duration_ms,status,discovered_count,new_summarized,comments_refreshed,metrics_updated,extraction_ok,extraction_restricted,llm_calls,prompt_tokens,completion_tokens,model_name,error_summary FROM sync_runs ORDER BY started_at DESC LIMIT 20'),
   ])
 
   const i = ((itemRes.results ?? [])[0] ?? {}) as Record<string, number | null>
   const r = ((runAggRes.results ?? [])[0] ?? {}) as Record<string, number | null>
   const recentRuns = (recentRes.results ?? []) as unknown as SyncRunRecord[]
+  const pin24 = Number(r.pin24 ?? 0), pout24 = Number(r.pout24 ?? 0)
   return {
     totalItems: Number(i.total ?? 0), items24h: Number(i.i24 ?? 0), items7d: Number(i.i7 ?? 0),
     extractionOk7d: Number(i.ok7 ?? 0), extractionRestricted7d: Number(i.res7 ?? 0),
-    llmCalls24h: Number(r.calls24 ?? 0), promptTokens24h: Number(r.pin24 ?? 0), completionTokens24h: Number(r.pout24 ?? 0),
-    cost24hUsd: Number(r.c24 ?? 0), cost7dUsd: Number(r.c7 ?? 0), cost30dUsd: Number(r.c30 ?? 0),
+    llmCalls24h: Number(r.calls24 ?? 0), promptTokens24h: pin24, completionTokens24h: pout24,
+    tokens24h: pin24 + pout24, tokens7d: Number(r.t7 ?? 0), tokens30d: Number(r.t30 ?? 0),
     lastRun: recentRuns[0] ?? null, recentRuns,
   }
 }

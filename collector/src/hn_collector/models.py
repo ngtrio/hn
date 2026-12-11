@@ -93,7 +93,6 @@ class ExistingItemState(BaseModel):
 
 class BudgetWindowState(BaseModel):
     llm_calls: int = 0
-    estimated_cost_usd: float = 0.0
 
 
 class InternalStateResponse(BaseModel):

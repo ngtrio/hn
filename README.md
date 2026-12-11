@@ -72,5 +72,5 @@ uv --directory collector run pytest -v
    ```
 2. 在 GitHub 仓库配置 Secrets / Variables（见 [docs/architecture-and-schema.md](docs/architecture-and-schema.md#71-环境变量清单)）：
    - Secrets：`INGEST_API_URL`、`INGEST_API_TOKEN`、`OPENAI_API_KEY`
-   - Variables：`OPENAI_BASE_URL`、`OPENAI_MODEL`、`MAX_LLM_CALLS_PER_RUN`、`MAX_DAILY_COST_USD`
+   - Variables：`OPENAI_BASE_URL`、`OPENAI_MODEL`、`MAX_LLM_CALLS_PER_RUN`、`MAX_LLM_CALLS_PER_DAY`
 3. `.github/workflows/sync-hn.yml` 将每 20 分钟自动运行增量同步，也可在 Actions 页面手动触发（支持传 `limit` 与 `dry_run`）。

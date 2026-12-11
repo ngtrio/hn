@@ -183,9 +183,6 @@ def _make_config(**overrides) -> CollectorConfig:
         lookback_hours=48,
         max_llm_calls_per_run=20,
         max_llm_calls_per_day=120,
-        max_daily_cost_usd=0.50,
-        input_cost_per_1m=None,
-        output_cost_per_1m=None,
     )
     base.update(overrides)
     return CollectorConfig(**base)

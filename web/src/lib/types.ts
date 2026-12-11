@@ -40,7 +40,7 @@ export interface SyncRunRecord {
   id: number; started_at: string; finished_at: string; duration_ms: number; status: string
   discovered_count: number; new_summarized: number; comments_refreshed: number; metrics_updated: number
   extraction_ok: number; extraction_restricted: number; llm_calls: number
-  prompt_tokens: number; completion_tokens: number; estimated_cost_usd: number
+  prompt_tokens: number; completion_tokens: number
   model_name: string | null; error_summary: string | null
 }
 
@@ -48,7 +48,7 @@ export interface StatsSummary {
   totalItems: number; items24h: number; items7d: number
   extractionOk7d: number; extractionRestricted7d: number
   llmCalls24h: number; promptTokens24h: number; completionTokens24h: number
-  cost24hUsd: number; cost7dUsd: number; cost30dUsd: number
+  tokens24h: number; tokens7d: number; tokens30d: number
   lastRun: SyncRunRecord | null; recentRuns: SyncRunRecord[]
 }
 

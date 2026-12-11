@@ -5,11 +5,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 PROMPT_VERSION = "v1.0"
-MODEL_PRICING: dict[str, tuple[float, float]] = {
-    "gpt-4o-mini": (0.15, 0.60), "gpt-4.1-mini": (0.40, 1.60), "gpt-4.1-nano": (0.10, 0.40),
-    "gpt-5-mini": (0.25, 2.00), "deepseek-chat": (0.27, 1.10),
-    "gemini-2.5-flash": (0.15, 0.60), "gemini-2.0-flash": (0.10, 0.40),
-}
 
 
 def load_dotenv(path: Path | None = None) -> None:
@@ -25,10 +20,7 @@ def load_dotenv(path: Path | None = None) -> None:
 
 def _env(name: str, cast, default=None):
     raw = os.environ.get(name, "").strip()
-    try:
-        return cast(raw) if raw else default
-    except ValueError:
-        return default
+    return cast(raw) if raw else default
 
 
 @dataclass(frozen=True)
@@ -47,20 +39,9 @@ class CollectorConfig:
     lookback_hours: int = field(default_factory=lambda: _env("LOOKBACK_HOURS", int, 48))
     max_llm_calls_per_run: int = field(default_factory=lambda: _env("MAX_LLM_CALLS_PER_RUN", int, 20))
     max_llm_calls_per_day: int = field(default_factory=lambda: _env("MAX_LLM_CALLS_PER_DAY", int, 120))
-    max_daily_cost_usd: float = field(default_factory=lambda: _env("MAX_DAILY_COST_USD", float, 0.50))
-    input_cost_per_1m: float | None = field(default_factory=lambda: _env("LLM_INPUT_COST_PER_1M", float))
-    output_cost_per_1m: float | None = field(default_factory=lambda: _env("LLM_OUTPUT_COST_PER_1M", float))
     prompt_version: str = PROMPT_VERSION
 
     @classmethod
     def from_env(cls) -> CollectorConfig:
         load_dotenv()
         return cls()
-
-    def estimate_cost_usd(self, prompt_tokens: int, completion_tokens: int) -> float:
-        if self.input_cost_per_1m is not None and self.output_cost_per_1m is not None:
-            in_r, out_r = self.input_cost_per_1m, self.output_cost_per_1m
-        else:
-            ml = self.openai_model.lower()
-            in_r, out_r = next((r for k, r in MODEL_PRICING.items() if k in ml), (0.20, 0.80))
-        return (prompt_tokens * in_r + completion_tokens * out_r) / 1_000_000.0
