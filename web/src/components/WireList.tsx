@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react'
 import { getCategoryShortLabel } from '~/lib/categories'
-import { formatDateGroupLabel, formatDateTime, formatRelativeAge } from '~/lib/time'
+import { formatDateGroupLabel } from '~/lib/time'
 import type { FeedItem, SortMode } from '~/lib/types'
 import { BookmarkIcon } from './icons'
+import { Time } from './Time'
 
 interface WireListProps {
   items: FeedItem[]
@@ -83,7 +84,7 @@ export function WireList({
                         {item.hn_type === 'ask_hn' && <span className="wr-badge">ASK</span>}
                         {item.extraction_status === 'restricted' && <span className="wr-warn">仅评论</span>}
                         <span>{item.domain || 'HN'}</span>
-                        <span style={{ marginLeft: 'auto' }} title={formatDateTime(item.published_at)} suppressHydrationWarning>{formatRelativeAge(item.published_at)}</span>
+                        <Time iso={item.published_at} style={{ marginLeft: 'auto' }} />
                       </div>
                     </div>
                     <button

@@ -1,9 +1,9 @@
 import { Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { getCategoryShortLabel, STANCE_LABELS, type Stance } from '~/lib/categories'
-import { formatDateTime, formatRelativeAge } from '~/lib/time'
 import type { CommentThread, FeedItem } from '~/lib/types'
 import { ArrowUpRightIcon, BookmarkIcon } from './icons'
+import { Time } from './Time'
 
 interface DeepSheetProps {
   item: FeedItem | null
@@ -27,7 +27,6 @@ function CommentNode({
 }) {
   const isClosed = collapsed.has(node.id)
   const replies = node.replies ?? []
-  const age = formatRelativeAge(node.created_at)
 
   return (
     <div className="hn-node">
@@ -36,7 +35,7 @@ function CommentNode({
           {isClosed ? '[+]' : '[−]'}
         </button>
         <span className="hn-author">@{node.author}</span>
-        {age && <span className="tnum" title={formatDateTime(node.created_at ?? '')} suppressHydrationWarning>{age}</span>}
+        <Time iso={node.created_at} className="tnum" />
         {isClosed && <span>({replies.length + 1} 条已折叠)</span>}
       </div>
       {!isClosed && (
@@ -129,7 +128,7 @@ export function DeepSheet({
             {item.comment_refresh_count > 0 && <span className="tag-inline">评论已更新</span>}
             {item.author && <span>@{item.author}</span>}
           </div>
-          <span className="tnum" title={formatDateTime(item.published_at)} suppressHydrationWarning>{formatRelativeAge(item.published_at)}</span>
+          <Time iso={item.published_at} className="tnum" />
         </div>
 
         <h1 className="sheet-h1">{item.title_zh}</h1>

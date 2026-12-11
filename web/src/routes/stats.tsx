@@ -1,8 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { SubpageMasthead } from '~/components/Masthead'
+import { Time } from '~/components/Time'
 import { useReaderState } from '~/lib/local-state'
 import { fetchStatsSummary } from '~/lib/server-fns'
-import { formatDateTime } from '~/lib/time'
 
 export const Route = createFileRoute('/stats')({
   loader: () => fetchStatsSummary(),
@@ -48,7 +48,7 @@ function StatsPage() {
             <h1 className="sheet-h1">同步状态与 Token 监控</h1>
           </div>
           <div className="tnum muted" style={{ fontSize: '11.5px' }}>
-            最近同步：{s.lastRun ? formatDateTime(s.lastRun.finished_at) : '暂无运行记录'}
+            最近同步：{s.lastRun ? <Time iso={s.lastRun.finished_at} mode="rfc3339" /> : '暂无运行记录'}
           </div>
         </div>
 
@@ -70,14 +70,14 @@ function StatsPage() {
             <table className="runs-table">
               <thead>
                 <tr>
-                  <th>开始时间 (CST)</th><th>状态</th><th>耗时</th><th>发现</th><th>新增</th>
+                  <th>开始时间</th><th>状态</th><th>耗时</th><th>发现</th><th>新增</th>
                   <th>二次刷新</th><th>热度更新</th><th>抓取 OK/限</th><th>LLM</th><th>Tokens (in/out)</th><th>模型</th>
                 </tr>
               </thead>
               <tbody>
                 {s.recentRuns.map((run) => (
                   <tr key={run.id} title={run.error_summary ?? undefined}>
-                    <td>{formatDateTime(run.started_at)}</td>
+                    <td><Time iso={run.started_at} mode="rfc3339" /></td>
                     <td><span className={`status-pill ${run.status}`}>{run.status}</span></td>
                     <td>{(run.duration_ms / 1000).toFixed(1)}s</td>
                     <td>{run.discovered_count}</td><td>{run.new_summarized}</td><td>{run.comments_refreshed}</td>

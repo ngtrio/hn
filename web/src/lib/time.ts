@@ -1,3 +1,5 @@
+const pad2 = (n: number) => String(n).padStart(2, '0')
+
 const SHANGHAI_FMT = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Shanghai',
   year: 'numeric',
@@ -5,25 +7,36 @@ const SHANGHAI_FMT = new Intl.DateTimeFormat('en-CA', {
   day: '2-digit',
   hour: '2-digit',
   minute: '2-digit',
-  hour12: false,
+  second: '2-digit',
+  hourCycle: 'h23',
 })
 
-function shanghaiParts(iso: string) {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return { date: iso.slice(0, 10), time: '' }
-  const p = Object.fromEntries(SHANGHAI_FMT.formatToParts(d).map((x) => [x.type, x.value]))
-  return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` }
+function shanghaiParts(d: Date) {
+  return Object.fromEntries(SHANGHAI_FMT.formatToParts(d).map((x) => [x.type, x.value]))
 }
 
-export const formatDateTime = (iso: string) => {
-  const { date, time } = shanghaiParts(iso)
-  return time ? `${date} ${time}` : date
+export function formatRfc3339(iso: string, local = false): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  if (local && typeof window !== 'undefined') {
+    const off = -d.getTimezoneOffset()
+    const sign = off >= 0 ? '+' : '-'
+    const abs = Math.abs(off)
+    const tz = off === 0 ? 'Z' : `${sign}${pad2(Math.floor(abs / 60))}:${pad2(abs % 60)}`
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}${tz}`
+  }
+  const p = shanghaiParts(d)
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}+08:00`
 }
 
 export function formatDateGroupLabel(dateStr: string): string {
   const now = Date.now()
-  if (dateStr === shanghaiParts(new Date(now).toISOString()).date) return `${dateStr} · 今日`
-  if (dateStr === shanghaiParts(new Date(now - 86400_000).toISOString()).date) return `${dateStr} · 昨日`
+  const day = (ms: number) => {
+    const p = shanghaiParts(new Date(ms))
+    return `${p.year}-${p.month}-${p.day}`
+  }
+  if (dateStr === day(now)) return `${dateStr} · 今日`
+  if (dateStr === day(now - 86400_000)) return `${dateStr} · 昨日`
   return dateStr
 }
 
