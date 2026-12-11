@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import httpx
 
+from hn_collector import main as collector_main
 from hn_collector.comments import format_comment_tree
 from hn_collector.config import CollectorConfig
 from hn_collector.extractor import clean_html_text, extract_article
@@ -18,6 +19,7 @@ from hn_collector.llm import (
 )
 from hn_collector.models import (
     ExistingItemState,
+    ExtractionResult,
     HnCandidate,
     LlmPerspectivePick,
     LlmThreadNodePick,
@@ -60,6 +62,7 @@ def _make_config(**overrides) -> CollectorConfig:
         refresh_min_new_comments=30,
         refresh_min_interval_hours=2.0,
         max_items_per_run=20,
+        concurrency=4,
         max_context_chars=0,
     )
     base.update(overrides)
@@ -228,3 +231,34 @@ def test_llm_optional_params_and_decoupled_calls() -> None:
     assert usage.calls == 1
     assert usage.prompt_tokens == 1500
     assert usage.completion_tokens == 120
+
+
+def test_run_collector_respects_concurrency_and_limit(monkeypatch) -> None:
+    cands = [_make_candidate(external_id=str(50000 + i), url=f"https://example.com/{i}") for i in range(10)]
+    active = peak = completed = 0
+
+    async def fake_discover(_http, _cfg):
+        return cands
+
+    async def fake_comments(_http, _ext_id):
+        nonlocal active, peak, completed
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.02)
+        active -= 1
+        completed += 1
+        return None, []
+
+    async def fake_extract(_http, _url, _story_text, _gh_token, _max_chars):
+        await asyncio.sleep(0.02)
+        return ExtractionResult(status="html", text="body")
+
+    monkeypatch.setattr(collector_main.CollectorConfig, "from_env", classmethod(lambda cls: _make_config(concurrency=3)))
+    monkeypatch.setattr(collector_main, "discover_candidates", fake_discover)
+    monkeypatch.setattr(collector_main, "fetch_comment_tree", fake_comments)
+    monkeypatch.setattr(collector_main, "extract_article", fake_extract)
+
+    code = asyncio.run(collector_main.run_collector(dry_run=True, limit=6))
+    assert code == 0
+    assert completed == 6
+    assert peak == 3

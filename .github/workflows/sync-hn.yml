@@ -47,6 +47,7 @@ jobs:
           OPENAI_REASONING_EFFORT: ${{ vars.OPENAI_REASONING_EFFORT || '' }}
           OPENAI_TEMPERATURE: ${{ vars.OPENAI_TEMPERATURE || '' }}
           MAX_ITEMS_PER_RUN: ${{ vars.MAX_ITEMS_PER_RUN || '20' }}
+          CONCURRENCY: ${{ vars.CONCURRENCY || '4' }}
           MAX_CONTEXT_CHARS: ${{ vars.MAX_CONTEXT_CHARS || '0' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

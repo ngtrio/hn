@@ -29,11 +29,10 @@ async def run_collector(*, dry_run: bool = False, limit: int | None = None) -> i
     auth_headers = {"Authorization": f"Bearer {cfg.ingest_api_token}", "Content-Type": "application/json"}
 
     upsert_full, refresh_comments, update_metrics, errors = [], [], [], []
-    extract_ok = extract_restricted = processed = 0
+    extract_ok = extract_restricted = 0
 
     async with httpx.AsyncClient() as http:
         candidates = await discover_candidates(http, cfg)
-        logger.info("Discovered %d HN candidates", len(candidates))
 
         state = InternalStateResponse()
         if not dry_run:
@@ -59,6 +58,7 @@ async def run_collector(*, dry_run: bool = False, limit: int | None = None) -> i
             if existing and (existing.score != cand.score or existing.num_comments != cand.num_comments):
                 update_metrics.append({"id": cand.item_id, "score": cand.score, "num_comments": cand.num_comments, "metrics_updated_at": now_iso})
 
+        work = []
         for cand in candidates:
             existing = state.items.get(cand.item_id)
             action = decide_action(
@@ -66,94 +66,104 @@ async def run_collector(*, dry_run: bool = False, limit: int | None = None) -> i
                 min_new_comments=cfg.refresh_min_new_comments,
                 min_interval_hours=cfg.refresh_min_interval_hours,
             )
-            if action == TriageAction.METRICS_ONLY or processed >= max_items:
+            if action == TriageAction.METRICS_ONLY or len(work) >= max_items:
                 queue_metrics(cand, existing)
-                continue
+            else:
+                work.append((action, cand, existing))
 
-            try:
-                if action == TriageAction.NEW:
-                    (story_text, roots), ext = await asyncio.gather(
-                        fetch_comment_tree(http, cand.external_id),
-                        extract_article(http, cand.url, cand.story_text, cfg.github_token, cfg.max_context_chars),
-                    )
-                    if not cand.url and story_text and not ext.text:
-                        ext = await extract_article(http, None, story_text, cfg.github_token, cfg.max_context_chars)
-                    formatted = format_comment_tree(roots, cfg.max_context_chars)
+        logger.info("Discovered %d HN candidates (%d queued, concurrency=%d)", len(candidates), len(work), cfg.concurrency)
+        sem = asyncio.Semaphore(cfg.concurrency)
 
-                    if ext.status == "restricted":
-                        extract_restricted += 1
-                    else:
-                        extract_ok += 1
-
-                    if dry_run:
-                        processed += 1
-                        logger.info(
-                            "[DRY-RUN NEW] %s (%d pts, %dc) | extract=%s (%d chars) | comments=%d (%d chars) | %s",
-                            cand.item_id, cand.score, cand.num_comments, ext.status, len(ext.text),
-                            formatted.total_count, len(formatted.transcript), cand.title_original[:72],
+        async def process_item(action: TriageAction, cand, existing) -> None:
+            nonlocal extract_ok, extract_restricted
+            async with sem:
+                try:
+                    if action == TriageAction.NEW:
+                        (story_text, roots), ext = await asyncio.gather(
+                            fetch_comment_tree(http, cand.external_id),
+                            extract_article(http, cand.url, cand.story_text, cfg.github_token, cfg.max_context_chars),
                         )
-                        continue
-                    if not synth:
-                        continue
+                        if not cand.url and story_text and not ext.text:
+                            ext = await extract_article(http, None, story_text, cfg.github_token, cfg.max_context_chars)
+                        formatted = format_comment_tree(roots, cfg.max_context_chars)
 
-                    if ext.status == "restricted" or not ext.text:
-                        out, perspectives, threads = await synth.synthesize_restricted(
-                            cand, ext, formatted.transcript, formatted.ref_index, usage
-                        )
-                        meta = {"title_zh": out.title_zh, "tldr_zh": out.tldr_zh, "category": out.category, "tags": out.tags, "article_points_zh": []}
-                        consensus = out.comment_consensus_zh
-                    else:
-                        article_out, (consensus, perspectives, threads) = await asyncio.gather(
-                            synth.summarize_article(cand, ext.text, usage),
-                            synth.analyze_comments(cand, formatted.transcript, formatted.ref_index, usage),
-                        )
-                        meta = article_out.model_dump()
+                        if ext.status == "restricted":
+                            extract_restricted += 1
+                        else:
+                            extract_ok += 1
 
-                    upsert_full.append({
-                        **cand.model_dump(exclude={"story_text"}),
-                        **meta,
-                        "id": cand.item_id, "source": "hn", "original_language": "en",
-                        "comment_consensus_zh": consensus,
-                        "comment_perspectives": [p.model_dump() for p in perspectives],
-                        "featured_threads": [t.model_dump() for t in threads],
-                        "extraction_status": ext.status, "extraction_reason": ext.reason,
-                        "last_summarized_comments": cand.num_comments,
-                        "model_name": cfg.openai_model, "prompt_version": cfg.prompt_version,
-                        "ingested_at": now_iso, "ingested_date": today_cst, "metrics_updated_at": now_iso,
-                    })
-                    processed += 1
+                        if dry_run:
+                            logger.info(
+                                "[DRY-RUN NEW] %s (%d pts, %dc) | extract=%s (%d chars) | comments=%d (%d chars) | %s",
+                                cand.item_id, cand.score, cand.num_comments, ext.status, len(ext.text),
+                                formatted.total_count, len(formatted.transcript), cand.title_original[:72],
+                            )
+                            return
+                        if not synth:
+                            return
 
-                elif action == TriageAction.REFRESH_COMMENTS and existing:
-                    _, roots = await fetch_comment_tree(http, cand.external_id)
-                    formatted = format_comment_tree(roots, cfg.max_context_chars)
-                    if dry_run:
-                        processed += 1
-                        logger.info(
-                            "[DRY-RUN REFRESH] %s (%d -> %dc) | comments=%d (%d chars)",
-                            cand.item_id, existing.last_summarized_comments, cand.num_comments,
-                            formatted.total_count, len(formatted.transcript),
+                        if ext.status == "restricted" or not ext.text:
+                            out, perspectives, threads = await synth.synthesize_restricted(
+                                cand, ext, formatted.transcript, formatted.ref_index, usage
+                            )
+                            meta = {"title_zh": out.title_zh, "tldr_zh": out.tldr_zh, "category": out.category, "tags": out.tags, "article_points_zh": []}
+                            consensus = out.comment_consensus_zh
+                        else:
+                            article_out, (consensus, perspectives, threads) = await asyncio.gather(
+                                synth.summarize_article(cand, ext.text, usage),
+                                synth.analyze_comments(cand, formatted.transcript, formatted.ref_index, usage),
+                            )
+                            meta = article_out.model_dump()
+
+                        upsert_full.append({
+                            **cand.model_dump(exclude={"story_text"}),
+                            **meta,
+                            "id": cand.item_id, "source": "hn", "original_language": "en",
+                            "comment_consensus_zh": consensus,
+                            "comment_perspectives": [p.model_dump() for p in perspectives],
+                            "featured_threads": [t.model_dump() for t in threads],
+                            "extraction_status": ext.status, "extraction_reason": ext.reason,
+                            "last_summarized_comments": cand.num_comments,
+                            "model_name": cfg.openai_model, "prompt_version": cfg.prompt_version,
+                            "ingested_at": now_iso, "ingested_date": today_cst, "metrics_updated_at": now_iso,
+                        })
+
+                    elif action == TriageAction.REFRESH_COMMENTS and existing:
+                        _, roots = await fetch_comment_tree(http, cand.external_id)
+                        formatted = format_comment_tree(roots, cfg.max_context_chars)
+                        if dry_run:
+                            logger.info(
+                                "[DRY-RUN REFRESH] %s (%d -> %dc) | comments=%d (%d chars)",
+                                cand.item_id, existing.last_summarized_comments, cand.num_comments,
+                                formatted.total_count, len(formatted.transcript),
+                            )
+                            return
+                        if not synth:
+                            return
+                        consensus, perspectives, threads = await synth.analyze_comments(
+                            cand, formatted.transcript, formatted.ref_index, usage
                         )
-                        continue
-                    if not synth:
-                        continue
-                    consensus, perspectives, threads = await synth.analyze_comments(
-                        cand, formatted.transcript, formatted.ref_index, usage
-                    )
-                    refresh_comments.append({
-                        "id": cand.item_id,
-                        "comment_consensus_zh": consensus,
-                        "comment_perspectives": [p.model_dump() for p in perspectives],
-                        "featured_threads": [t.model_dump() for t in threads],
-                        "score": cand.score, "num_comments": cand.num_comments,
-                        "last_summarized_comments": cand.num_comments,
-                        "comment_refresh_count": existing.comment_refresh_count + 1,
-                        "last_comment_refreshed_at": now_iso, "metrics_updated_at": now_iso,
-                        "model_name": cfg.openai_model, "prompt_version": cfg.prompt_version,
-                    })
-                    processed += 1
-            except Exception as exc:
-                logger.exception("Failed processing %s", cand.item_id)
-                errors.append(f"{cand.item_id}: {exc}"[:240])
+                        refresh_comments.append({
+                            "id": cand.item_id,
+                            "comment_consensus_zh": consensus,
+                            "comment_perspectives": [p.model_dump() for p in perspectives],
+                            "featured_threads": [t.model_dump() for t in threads],
+                            "score": cand.score, "num_comments": cand.num_comments,
+                            "last_summarized_comments": cand.num_comments,
+                            "comment_refresh_count": existing.comment_refresh_count + 1,
+                            "last_comment_refreshed_at": now_iso, "metrics_updated_at": now_iso,
+                            "model_name": cfg.openai_model, "prompt_version": cfg.prompt_version,
+                        })
+                except Exception as exc:
+                    logger.exception("Failed processing %s", cand.item_id)
+                    errors.append(f"{cand.item_id}: {exc}"[:240])
+
+        try:
+            if work:
+                await asyncio.gather(*(process_item(a, c, e) for a, c, e in work))
+        finally:
+            if synth:
+                await synth.client.close()
 
         duration_ms = int((time.monotonic() - t0) * 1000)
         status = "partial" if errors and (upsert_full or refresh_comments or update_metrics) else ("error" if errors else "ok")

@@ -40,6 +40,7 @@ class CollectorConfig:
     refresh_min_new_comments: int = field(default_factory=lambda: _env("REFRESH_MIN_NEW_COMMENTS", int, 30))
     refresh_min_interval_hours: float = field(default_factory=lambda: _env("REFRESH_MIN_INTERVAL_HOURS", float, 2.0))
     max_items_per_run: int = field(default_factory=lambda: _env("MAX_ITEMS_PER_RUN", int, 20))
+    concurrency: int = field(default_factory=lambda: max(1, _env("CONCURRENCY", int, 4)))
     max_context_chars: int = field(default_factory=lambda: _env("MAX_CONTEXT_CHARS", int, 0))
     prompt_version: str = PROMPT_VERSION
 
