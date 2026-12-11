@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type RefObject } from 'react'
 import type { FeedItem } from './types'
 
 export interface ReaderPrefs {
@@ -23,9 +23,26 @@ function readJson<T>(key: string, fallback: T): T {
 
 function writeJson(key: string, value: unknown): void {
   if (typeof window === 'undefined') return
-  try {
-    localStorage.setItem(key, JSON.stringify(value))
-  } catch {}
+  try { localStorage.setItem(key, JSON.stringify(value)) } catch {}
+}
+
+function persistReadIds(set: Set<string>): void {
+  const arr = Array.from(set)
+  writeJson(KEYS.read, arr.length > 2000 ? arr.slice(-2000) : arr)
+}
+
+export function useDismiss(open: boolean, ref: RefObject<HTMLElement | null>, onClose: () => void): void {
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) onClose() }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open, ref, onClose])
 }
 
 export function useReaderState(autoMarkReadId?: string | null) {
@@ -47,8 +64,7 @@ export function useReaderState(autoMarkReadId?: string | null) {
     const reads = new Set(readJson<string[]>(KEYS.read, []))
     if (autoMarkReadId && !reads.has(autoMarkReadId)) {
       reads.add(autoMarkReadId)
-      const arr = Array.from(reads)
-      writeJson(KEYS.read, arr.length > 2000 ? arr.slice(-2000) : arr)
+      persistReadIds(reads)
     }
     setReadIds(reads)
   }, [autoMarkReadId])
@@ -62,26 +78,28 @@ export function useReaderState(autoMarkReadId?: string | null) {
     })
   }, [])
 
-  const markRead = useCallback((id: string) => {
-    setReadIds((prev) => {
-      if (prev.has(id)) return prev
-      const next = new Set(prev).add(id)
-      const arr = Array.from(next)
-      writeJson(KEYS.read, arr.length > 2000 ? arr.slice(-2000) : arr)
+  const toggleTheme = useCallback(() => {
+    setPrefs((prev) => {
+      const next: ReaderPrefs = { ...prev, theme: prev.theme === 'dark' ? 'light' : 'dark' }
+      writeJson(KEYS.prefs, next)
+      document.documentElement.setAttribute('data-theme', next.theme)
       return next
     })
   }, [])
 
-  const toggleRead = useCallback((item: FeedItem) => {
+  const mutateRead = useCallback((id: string, toggle: boolean) => {
     setReadIds((prev) => {
+      if (!toggle && prev.has(id)) return prev
       const next = new Set(prev)
-      if (next.has(item.id)) next.delete(item.id)
-      else next.add(item.id)
-      const arr = Array.from(next)
-      writeJson(KEYS.read, arr.length > 2000 ? arr.slice(-2000) : arr)
+      if (toggle && next.has(id)) next.delete(id)
+      else next.add(id)
+      persistReadIds(next)
       return next
     })
   }, [])
 
-  return { prefs, updatePrefs, readIds, markRead, toggleRead }
+  const markRead = useCallback((id: string) => mutateRead(id, false), [mutateRead])
+  const toggleRead = useCallback((item: FeedItem) => mutateRead(item.id, true), [mutateRead])
+
+  return { prefs, updatePrefs, toggleTheme, readIds, markRead, toggleRead }
 }

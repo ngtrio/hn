@@ -30,7 +30,6 @@ export interface FeedListResult {
   items: FeedItem[]
   categoryCounts: Array<{ category: CategoryId; count: number }>
   typeCounts: { all: number; show_hn: number; ask_hn: number }
-  lastUpdatedAt: string | null
 }
 
 export interface SyncRunRecord {
@@ -45,8 +44,8 @@ export interface StatsSummary {
   totalItems: number; items24h: number; items7d: number
   extractionOk7d: number; extractionRestricted7d: number
   llmCalls24h: number; promptTokens24h: number; completionTokens24h: number
-  tokens24h: number; tokens7d: number; tokens30d: number
-  lastRun: SyncRunRecord | null; recentRuns: SyncRunRecord[]
+  tokens7d: number; tokens30d: number
+  recentRuns: SyncRunRecord[]
 }
 
 export type UpsertFullItemInput = Omit<

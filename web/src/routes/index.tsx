@@ -36,9 +36,8 @@ function HomeReader() {
   const data = Route.useLoaderData()
   const search = Route.useSearch()
   const navigate = useNavigate({ from: '/' })
-  const { prefs, updatePrefs, readIds, markRead, toggleRead } = useReaderState()
+  const { prefs, updatePrefs, toggleTheme, readIds, markRead, toggleRead } = useReaderState()
 
-  const [popoverOpen, setPopoverOpen] = useState(false)
   const [mobileReading, setMobileReading] = useState(Boolean(search.post))
   const [scrollSignal, setScrollSignal] = useState<{ id: string; seq: number } | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(search.post ?? data.items[0]?.id ?? null)
@@ -56,9 +55,7 @@ function HomeReader() {
     [visibleItems, selectedId],
   )
 
-  const patchSearch = (patch: Partial<HomeSearchParams>) => {
-    navigate({ search: (prev) => ({ ...prev, ...patch }) })
-  }
+  const patchSearch = (patch: Partial<HomeSearchParams>) => navigate({ search: (prev) => ({ ...prev, ...patch }) })
 
   const selectItem = useCallback(
     (item: FeedItem, scrollIntoView = false) => {
@@ -79,15 +76,11 @@ function HomeReader() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && popoverOpen) { setPopoverOpen(false); return }
-
       const el = document.activeElement as HTMLElement | null
       if (el?.tagName === 'INPUT' || el?.tagName === 'TEXTAREA' || el?.isContentEditable) return
-      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
+      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || !visibleItems.length) return
 
-      if (!visibleItems.length) return
       const curIdx = activeItem ? visibleItems.findIndex((i) => i.id === activeItem.id) : 0
-
       if (e.key === 'j' || e.key === 'k') {
         const next = visibleItems[Math.max(0, Math.min(visibleItems.length - 1, curIdx + (e.key === 'j' ? 1 : -1)))]
         if (next) selectItem(next, true)
@@ -97,33 +90,16 @@ function HomeReader() {
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [popoverOpen, visibleItems, activeItem, selectItem, toggleRead])
-
-  const activeIndex = activeItem ? visibleItems.findIndex((i) => i.id === activeItem.id) + 1 : 0
-  const posBadge = `${String(activeIndex).padStart(2, '0')} / ${String(visibleItems.length).padStart(2, '0')}`
+  }, [visibleItems, activeItem, selectItem, toggleRead])
 
   return (
     <div className="shell-c2c">
       <Masthead
         hnType={search.type ?? 'all'}
-        category={search.cat ?? 'all'}
-        tag={search.tag ?? null}
-        sort={search.sort ?? 'latest'}
-        hideRead={prefs.hideRead}
-        wireDensity={prefs.wireDensity}
         theme={prefs.theme}
-        popoverOpen={popoverOpen}
-        setPopoverOpen={setPopoverOpen}
-        categoryCounts={data.categoryCounts}
         typeCounts={data.typeCounts}
-        posBadge={posBadge}
         onSelectType={(type) => patchSearch({ type: type === 'all' ? undefined : type, post: undefined })}
-        onSelectCategory={(cat) => patchSearch({ cat: cat === 'all' ? undefined : cat, post: undefined })}
-        onClearTag={() => patchSearch({ tag: undefined, post: undefined })}
-        onToggleHideRead={() => updatePrefs({ hideRead: !prefs.hideRead })}
-        onSelectSort={(sort) => patchSearch({ sort: sort === 'latest' ? undefined : sort })}
-        onToggleDensity={() => updatePrefs({ wireDensity: prefs.wireDensity === 'rich' ? 'compact' : 'rich' })}
-        onToggleTheme={() => updatePrefs({ theme: prefs.theme === 'dark' ? 'light' : 'dark' })}
+        onToggleTheme={toggleTheme}
         onResetAll={resetAll}
       />
 
@@ -133,10 +109,14 @@ function HomeReader() {
             items={visibleItems}
             selectedId={activeItem?.id ?? null}
             scrollSignal={scrollSignal}
-            sort={search.sort ?? 'latest'}
-            wireDensity={prefs.wireDensity}
+            filter={search}
+            prefs={prefs}
+            categoryCounts={data.categoryCounts}
+            totalCount={data.typeCounts.all}
             readIds={readIds}
             onSelect={(item) => selectItem(item, false)}
+            onFilter={patchSearch}
+            onUpdatePrefs={updatePrefs}
             onResetFilters={resetAll}
           />
           <DeepSheet

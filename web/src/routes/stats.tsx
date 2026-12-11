@@ -14,36 +14,28 @@ const fmtTok = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M`
 
 function StatsPage() {
   const s = Route.useLoaderData()
-  const { prefs, updatePrefs } = useReaderState()
+  const { prefs, toggleTheme } = useReaderState()
   const total7d = s.extractionOk7d + s.extractionRestricted7d
   const rate = total7d > 0 ? `${Math.round((s.extractionOk7d / total7d) * 100)}%` : '—'
+  const tokens24h = s.promptTokens24h + s.completionTokens24h
+  const lastRun = s.recentRuns[0] ?? null
 
   const cards = [
     { k: '站内总归档', v: String(s.totalItems), sub: `近 24h +${s.items24h} · 近 7d +${s.items7d}` },
     { k: '7 日正文抓取率', v: rate, sub: `成功 ${s.extractionOk7d} · 未抓正文 ${s.extractionRestricted7d}` },
     { k: '近 24h LLM 调用', v: String(s.llmCalls24h), sub: `${fmtTok(s.promptTokens24h)} in / ${fmtTok(s.completionTokens24h)} out` },
-    { k: '30 日 Token 消耗', v: fmtTok(s.tokens30d), sub: `24h ${fmtTok(s.tokens24h)} · 7d ${fmtTok(s.tokens7d)}` },
+    { k: '30 日 Token 消耗', v: fmtTok(s.tokens30d), sub: `24h ${fmtTok(tokens24h)} · 7d ${fmtTok(s.tokens7d)}` },
   ]
 
   return (
     <div className="shell-page">
-      <SubpageMasthead
-        backLabel="← 返回阅读"
-        theme={prefs.theme}
-        onToggleTheme={() => updatePrefs({ theme: prefs.theme === 'dark' ? 'light' : 'dark' })}
-        rightExtra={
-          <>
-            <a href="/feed.xml" target="_blank" rel="noopener noreferrer" className="nav-btn">Atom</a>
-            <a href="/feed.json" target="_blank" rel="noopener noreferrer" className="nav-btn">JSON Feed</a>
-          </>
-        }
-      />
+      <SubpageMasthead backLabel="← 返回阅读" theme={prefs.theme} onToggleTheme={toggleTheme} />
 
       <div className="c2c-single">
         <div className="stats-head">
           <h1 className="sheet-h1">同步状态与 Token 监控</h1>
           <div className="tnum muted" style={{ fontSize: '11.5px' }}>
-            最近同步：{s.lastRun ? <Time iso={s.lastRun.finished_at} mode="full" /> : '暂无运行记录'}
+            最近同步：{lastRun ? <Time iso={lastRun.finished_at} mode="full" /> : '暂无运行记录'}
           </div>
         </div>
 

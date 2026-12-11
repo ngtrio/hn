@@ -47,17 +47,16 @@ export async function listItems(db: D1Database, query: FeedQuery = {}): Promise<
   const [itemsRes, catRes, typeRes] = await db.batch([
     db.prepare(`SELECT i.* FROM items i ${whereSql} ${orderSql} LIMIT ?`).bind(...bindings, limit),
     db.prepare('SELECT category, COUNT(*) AS cnt FROM items GROUP BY category ORDER BY cnt DESC'),
-    db.prepare(`SELECT COUNT(*) AS all_cnt, SUM(CASE WHEN hn_type='show_hn' THEN 1 ELSE 0 END) AS show_cnt, SUM(CASE WHEN hn_type='ask_hn' THEN 1 ELSE 0 END) AS ask_cnt, MAX(ingested_at) AS last_updated FROM items`),
+    db.prepare(`SELECT COUNT(*) AS all_cnt, SUM(CASE WHEN hn_type='show_hn' THEN 1 ELSE 0 END) AS show_cnt, SUM(CASE WHEN hn_type='ask_hn' THEN 1 ELSE 0 END) AS ask_cnt FROM items`),
   ])
 
-  const meta = ((typeRes.results ?? [])[0] ?? {}) as Record<string, number | string | null>
+  const meta = ((typeRes.results ?? [])[0] ?? {}) as Record<string, number | null>
   return {
     items: ((itemsRes.results ?? []) as unknown as RawItemRow[]).map(hydrateItem),
     categoryCounts: ((catRes.results ?? []) as Array<{ category: string; cnt: number }>)
       .filter((r) => isCategoryId(r.category))
       .map((r) => ({ category: r.category as CategoryId, count: Number(r.cnt) })),
     typeCounts: { all: Number(meta.all_cnt ?? 0), show_hn: Number(meta.show_cnt ?? 0), ask_hn: Number(meta.ask_cnt ?? 0) },
-    lastUpdatedAt: (meta.last_updated as string | null) ?? null,
   }
 }
 
@@ -162,7 +161,7 @@ export async function getStatsSummary(db: D1Database): Promise<StatsSummary> {
     totalItems: Number(i.total ?? 0), items24h: Number(i.i24 ?? 0), items7d: Number(i.i7 ?? 0),
     extractionOk7d: Number(i.ok7 ?? 0), extractionRestricted7d: Number(i.res7 ?? 0),
     llmCalls24h: Number(r.calls24 ?? 0), promptTokens24h: pin24, completionTokens24h: pout24,
-    tokens24h: pin24 + pout24, tokens7d: Number(r.t7 ?? 0), tokens30d: Number(r.t30 ?? 0),
-    lastRun: recentRuns[0] ?? null, recentRuns,
+    tokens7d: Number(r.t7 ?? 0), tokens30d: Number(r.t30 ?? 0),
+    recentRuns,
   }
 }

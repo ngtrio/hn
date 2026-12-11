@@ -22,16 +22,11 @@ export const Route = createFileRoute('/post/$id')({
 
 function PostDetailPage() {
   const item = Route.useLoaderData()
-  const { prefs, updatePrefs, readIds, toggleRead } = useReaderState(item?.id)
+  const { prefs, updatePrefs, toggleTheme, readIds, toggleRead } = useReaderState(item?.id)
 
   return (
     <div className="shell-page">
-      <SubpageMasthead
-        backLabel="← 返回双栏电讯流"
-        theme={prefs.theme}
-        onToggleTheme={() => updatePrefs({ theme: prefs.theme === 'dark' ? 'light' : 'dark' })}
-        rightExtra={<Link to="/stats" className="nav-btn">状态</Link>}
-      />
+      <SubpageMasthead backLabel="← 返回双栏电讯流" theme={prefs.theme} onToggleTheme={toggleTheme} showStatsLink />
       <div className="c2c-single">
         <div className="c2c-single-inner">
           {item ? (

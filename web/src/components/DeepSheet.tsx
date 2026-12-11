@@ -98,21 +98,16 @@ export function DeepSheet({
   const hasPoints = pointThreads.length > 0
   const allGroupsClosed = hasPoints && pointThreads.every((n) => collapsedGroups.has(n.id))
 
-  const toggleComment = (id: string) =>
-    setCollapsed((prev) => {
+  const toggleIn = (setter: typeof setCollapsed, id: string) =>
+    setter((prev) => {
       const next = new Set(prev)
       if (next.has(id)) next.delete(id)
       else next.add(id)
       return next
     })
 
-  const toggleGroup = (id: string) =>
-    setCollapsedGroups((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
+  const toggleComment = (id: string) => toggleIn(setCollapsed, id)
+  const toggleGroup = (id: string) => toggleIn(setCollapsedGroups, id)
 
   const toggleAllGroups = () => {
     setCollapsedGroups(allGroupsClosed ? new Set() : new Set(pointThreads.map((n) => n.id)))

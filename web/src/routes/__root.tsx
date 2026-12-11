@@ -1,10 +1,4 @@
-import {
-  HeadContent,
-  Outlet,
-  Scripts,
-  createRootRoute,
-} from '@tanstack/react-router'
-import type { ReactNode } from 'react'
+import { HeadContent, Outlet, Scripts, createRootRoute } from '@tanstack/react-router'
 import appCss from '~/styles/app.css?url'
 
 const THEME_INIT_SCRIPT = `(function(){try{var r=localStorage.getItem('hnfeed:v1:prefs');var t='light';if(r){var p=JSON.parse(r);if(p&&p.theme==='dark')t='dark';}else if(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches){t='dark';}document.documentElement.setAttribute('data-theme',t);}catch(e){}})();`
@@ -29,28 +23,16 @@ export const Route = createRootRoute({
       { rel: 'alternate', type: 'application/feed+json', title: 'HN 深度电讯 (JSON Feed)', href: '/feed.json' },
     ],
   }),
-  component: RootComponent,
-})
-
-function RootComponent() {
-  return (
-    <RootDocument>
-      <Outlet />
-    </RootDocument>
-  )
-}
-
-function RootDocument({ children }: Readonly<{ children: ReactNode }>) {
-  return (
+  component: () => (
     <html lang="zh-CN" data-theme="light" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         <HeadContent />
       </head>
       <body>
-        {children}
+        <Outlet />
         <Scripts />
       </body>
     </html>
-  )
-}
+  ),
+})

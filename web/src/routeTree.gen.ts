@@ -14,9 +14,7 @@ import { Route as FeedDotjsonRouteImport } from './routes/feed[.]json'
 import { Route as FeedDotxmlRouteImport } from './routes/feed[.]xml'
 import { Route as StatsRouteImport } from './routes/stats'
 import { Route as PostIdRouteImport } from './routes/post.$id'
-import { Route as ApiInternalIngestRouteImport } from './routes/api/internal/ingest'
-import { Route as ApiInternalRunsRouteImport } from './routes/api/internal/runs'
-import { Route as ApiInternalStateRouteImport } from './routes/api/internal/state'
+import { Route as ApiInternalActionRouteImport } from './routes/api/internal/$action'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -43,19 +41,9 @@ const PostIdRoute = PostIdRouteImport.update({
   path: '/post/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiInternalIngestRoute = ApiInternalIngestRouteImport.update({
-  id: '/api/internal/ingest',
-  path: '/api/internal/ingest',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiInternalRunsRoute = ApiInternalRunsRouteImport.update({
-  id: '/api/internal/runs',
-  path: '/api/internal/runs',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiInternalStateRoute = ApiInternalStateRouteImport.update({
-  id: '/api/internal/state',
-  path: '/api/internal/state',
+const ApiInternalActionRoute = ApiInternalActionRouteImport.update({
+  id: '/api/internal/$action',
+  path: '/api/internal/$action',
   getParentRoute: () => rootRouteImport,
 } as any)
 
@@ -65,9 +53,7 @@ export interface FileRoutesByFullPath {
   '/feed.xml': typeof FeedDotxmlRoute
   '/stats': typeof StatsRoute
   '/post/$id': typeof PostIdRoute
-  '/api/internal/ingest': typeof ApiInternalIngestRoute
-  '/api/internal/runs': typeof ApiInternalRunsRoute
-  '/api/internal/state': typeof ApiInternalStateRoute
+  '/api/internal/$action': typeof ApiInternalActionRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -75,9 +61,7 @@ export interface FileRoutesByTo {
   '/feed.xml': typeof FeedDotxmlRoute
   '/stats': typeof StatsRoute
   '/post/$id': typeof PostIdRoute
-  '/api/internal/ingest': typeof ApiInternalIngestRoute
-  '/api/internal/runs': typeof ApiInternalRunsRoute
-  '/api/internal/state': typeof ApiInternalStateRoute
+  '/api/internal/$action': typeof ApiInternalActionRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -86,9 +70,7 @@ export interface FileRoutesById {
   '/feed.xml': typeof FeedDotxmlRoute
   '/stats': typeof StatsRoute
   '/post/$id': typeof PostIdRoute
-  '/api/internal/ingest': typeof ApiInternalIngestRoute
-  '/api/internal/runs': typeof ApiInternalRunsRoute
-  '/api/internal/state': typeof ApiInternalStateRoute
+  '/api/internal/$action': typeof ApiInternalActionRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -98,9 +80,7 @@ export interface FileRouteTypes {
     | '/feed.xml'
     | '/stats'
     | '/post/$id'
-    | '/api/internal/ingest'
-    | '/api/internal/runs'
-    | '/api/internal/state'
+    | '/api/internal/$action'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -108,9 +88,7 @@ export interface FileRouteTypes {
     | '/feed.xml'
     | '/stats'
     | '/post/$id'
-    | '/api/internal/ingest'
-    | '/api/internal/runs'
-    | '/api/internal/state'
+    | '/api/internal/$action'
   id:
     | '__root__'
     | '/'
@@ -118,9 +96,7 @@ export interface FileRouteTypes {
     | '/feed.xml'
     | '/stats'
     | '/post/$id'
-    | '/api/internal/ingest'
-    | '/api/internal/runs'
-    | '/api/internal/state'
+    | '/api/internal/$action'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -129,9 +105,7 @@ export interface RootRouteChildren {
   FeedDotxmlRoute: typeof FeedDotxmlRoute
   StatsRoute: typeof StatsRoute
   PostIdRoute: typeof PostIdRoute
-  ApiInternalIngestRoute: typeof ApiInternalIngestRoute
-  ApiInternalRunsRoute: typeof ApiInternalRunsRoute
-  ApiInternalStateRoute: typeof ApiInternalStateRoute
+  ApiInternalActionRoute: typeof ApiInternalActionRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -171,25 +145,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PostIdRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/internal/ingest': {
-      id: '/api/internal/ingest'
-      path: '/api/internal/ingest'
-      fullPath: '/api/internal/ingest'
-      preLoaderRoute: typeof ApiInternalIngestRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/internal/runs': {
-      id: '/api/internal/runs'
-      path: '/api/internal/runs'
-      fullPath: '/api/internal/runs'
-      preLoaderRoute: typeof ApiInternalRunsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/internal/state': {
-      id: '/api/internal/state'
-      path: '/api/internal/state'
-      fullPath: '/api/internal/state'
-      preLoaderRoute: typeof ApiInternalStateRouteImport
+    '/api/internal/$action': {
+      id: '/api/internal/$action'
+      path: '/api/internal/$action'
+      fullPath: '/api/internal/$action'
+      preLoaderRoute: typeof ApiInternalActionRouteImport
       parentRoute: typeof rootRouteImport
     }
   }
@@ -201,9 +161,7 @@ const rootRouteChildren: RootRouteChildren = {
   FeedDotxmlRoute: FeedDotxmlRoute,
   StatsRoute: StatsRoute,
   PostIdRoute: PostIdRoute,
-  ApiInternalIngestRoute: ApiInternalIngestRoute,
-  ApiInternalRunsRoute: ApiInternalRunsRoute,
-  ApiInternalStateRoute: ApiInternalStateRoute,
+  ApiInternalActionRoute: ApiInternalActionRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
