@@ -41,12 +41,7 @@ function StatsPage() {
 
       <div className="c2c-single">
         <div className="stats-head">
-          <div>
-            <div className="tnum muted" style={{ fontSize: '11px', marginBottom: '4px' }}>
-              PIPELINE OBSERVABILITY · CLOUDFLARE D1 + GITHUB ACTIONS
-            </div>
-            <h1 className="sheet-h1">同步状态与 Token 监控</h1>
-          </div>
+          <h1 className="sheet-h1">同步状态与 Token 监控</h1>
           <div className="tnum muted" style={{ fontSize: '11.5px' }}>
             最近同步：{s.lastRun ? <Time iso={s.lastRun.finished_at} mode="full" /> : '暂无运行记录'}
           </div>
