@@ -70,7 +70,7 @@ export async function serveFeedResponse(
       })
       .join('\n')
 
-    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<feed xmlns="http://www.w3.org/2005/Atom">\n  <id>${escXml(base)}/</id>\n  <title>HN 深度电讯</title>\n  <subtitle>Hacker News 中文 AI 深度快读站</subtitle>\n  <link rel="self" type="application/atom+xml" href="${escXml(base)}/feed.xml" />\n  <link rel="alternate" type="text/html" href="${escXml(base)}/" />\n  <updated>${escXml(updated)}</updated>\n${entries}\n</feed>`
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<feed xmlns="http://www.w3.org/2005/Atom">\n  <id>${escXml(base)}/</id>\n  <title>HN 深度电讯</title>\n  <subtitle>Hacker News 中文 AI 深度快读站</subtitle>\n  <icon>${escXml(base)}/favicon.ico</icon>\n  <link rel="self" type="application/atom+xml" href="${escXml(base)}/feed.xml" />\n  <link rel="alternate" type="text/html" href="${escXml(base)}/" />\n  <updated>${escXml(updated)}</updated>\n${entries}\n</feed>`
     return new Response(xml, {
       headers: { 'Content-Type': 'application/atom+xml; charset=utf-8', 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600' },
     })
@@ -81,6 +81,8 @@ export async function serveFeedResponse(
     title: 'HN 深度电讯',
     home_page_url: `${base}/`,
     feed_url: `${base}/feed.json`,
+    icon: `${base}/apple-touch-icon.png`,
+    favicon: `${base}/favicon.ico`,
     description: 'Hacker News 中文 AI 深度快读站',
     language: 'zh-Hans',
     items: items.map((item) => {

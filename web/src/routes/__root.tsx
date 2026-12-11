@@ -21,6 +21,9 @@ export const Route = createRootRoute({
       },
     ],
     links: [
+      { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' },
+      { rel: 'icon', href: '/favicon.ico', sizes: '32x32' },
+      { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' },
       { rel: 'stylesheet', href: appCss },
       { rel: 'alternate', type: 'application/atom+xml', title: 'HN 深度电讯 (Atom)', href: '/feed.xml' },
       { rel: 'alternate', type: 'application/feed+json', title: 'HN 深度电讯 (JSON Feed)', href: '/feed.json' },
