@@ -2,7 +2,7 @@ name: Sync Hacker News
 
 on:
   schedule:
-    - cron: "*/20 * * * *"
+    - cron: "7,27,47 * * * *"
   workflow_dispatch:
     inputs:
       limit:
