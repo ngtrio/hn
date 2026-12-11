@@ -6,9 +6,9 @@ Live: [hn.ngtrio.com](https://hn.ngtrio.com)
 
 ## Features
 
-- **Two-pane reading**: Browse stories on the left and read structured Chinese digests on the right, with keyboard shortcuts (`j`/`k`, `o`, `c`, `b`, `m`, `/`).
+- **Two-pane reading**: Browse stories on the left and read structured Chinese digests on the right, with keyboard shortcuts (`j`/`k`, `o`, `c`, `u`, `/`).
 - **Article & discussion synthesis**: Summarizes full articles alongside community consensus, distinct viewpoints, and translated comment threads with an original English toggle.
-- **Filtering & search**: Filter by category, Show HN / Ask HN, unread / bookmarks, and full-text search.
+- **Filtering & search**: Filter by category, Show HN / Ask HN, unread status, and full-text search.
 - **Feeds**: Subscribe via [Atom (`/feed.xml`)](https://hn.ngtrio.com/feed.xml) or [JSON Feed (`/feed.json`)](https://hn.ngtrio.com/feed.json) (supports `?type=`, `?cat=`, `?tag=`).
 
 ## Local Setup

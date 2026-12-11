@@ -47,7 +47,6 @@ interface MastheadProps {
   category: string
   tag: string | null
   sort: SortMode
-  onlyBookmarks: boolean
   hideRead: boolean
   wireDensity: 'rich' | 'compact'
   theme: 'light' | 'dark'
@@ -55,12 +54,10 @@ interface MastheadProps {
   setPopoverOpen: (open: boolean) => void
   categoryCounts: Array<{ category: CategoryId; count: number }>
   typeCounts: { all: number; show_hn: number; ask_hn: number }
-  bookmarkCount: number
   posBadge: string
   onSelectType: (type: 'all' | 'show_hn' | 'ask_hn') => void
   onSelectCategory: (cat: string) => void
   onClearTag: () => void
-  onToggleBookmarks: () => void
   onToggleHideRead: () => void
   onSelectSort: (sort: SortMode) => void
   onOpenSearch: () => void
@@ -86,15 +83,13 @@ export function Masthead(p: MastheadProps) {
 
   const countMap = new Map(p.categoryCounts.map((c) => [c.category, c.count]))
   const sortedCats = [...CATEGORIES].sort((a, b) => (countMap.get(b.id) ?? 0) - (countMap.get(a.id) ?? 0))
-  const curLabel = p.onlyBookmarks
-    ? '收藏'
-    : p.category !== 'all'
-      ? getCategoryShortLabel(p.category)
-      : p.hnType === 'show_hn'
-        ? 'Show HN'
-        : p.hnType === 'ask_hn'
-          ? 'Ask HN'
-          : '全部精选'
+  const curLabel = p.category !== 'all'
+    ? getCategoryShortLabel(p.category)
+    : p.hnType === 'show_hn'
+      ? 'Show HN'
+      : p.hnType === 'ask_hn'
+        ? 'Ask HN'
+        : '全部精选'
 
   const channels: Array<{ val: 'all' | 'show_hn' | 'ask_hn'; label: string }> = [
     { val: 'all', label: `全部 (${p.typeCounts.all})` },
@@ -148,13 +143,10 @@ export function Masthead(p: MastheadProps) {
             <div className="pop-label">频道</div>
             <div className="row-wrap" style={{ marginBottom: '12px' }}>
               {channels.map((ch) => (
-                <button key={ch.val} type="button" className={`act-btn ${p.hnType === ch.val && !p.onlyBookmarks ? 'active' : ''}`} onClick={() => { p.onSelectType(ch.val); p.setPopoverOpen(false) }}>
+                <button key={ch.val} type="button" className={`act-btn ${p.hnType === ch.val ? 'active' : ''}`} onClick={() => { p.onSelectType(ch.val); p.setPopoverOpen(false) }}>
                   {ch.label}
                 </button>
               ))}
-              <button type="button" className={`act-btn ${p.onlyBookmarks ? 'active' : ''}`} onClick={() => { p.onToggleBookmarks(); p.setPopoverOpen(false) }}>
-                收藏 ({p.bookmarkCount})
-              </button>
             </div>
 
             <div className="pop-label">按领域筛选</div>

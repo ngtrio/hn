@@ -22,7 +22,7 @@ export const Route = createFileRoute('/post/$id')({
 
 function PostDetailPage() {
   const item = Route.useLoaderData()
-  const { prefs, updatePrefs, readIds, toggleRead, bookmarkIds, toggleBookmark } = useReaderState(item?.id)
+  const { prefs, updatePrefs, readIds, toggleRead } = useReaderState(item?.id)
 
   return (
     <div className="shell-page">
@@ -38,9 +38,7 @@ function PostDetailPage() {
             <DeepSheet
               item={item}
               standalone
-              isBookmarked={bookmarkIds.has(item.id)}
               isRead={readIds.has(item.id)}
-              onToggleBookmark={toggleBookmark}
               onToggleRead={toggleRead}
             />
           ) : (

@@ -2,16 +2,14 @@ import { Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { getCategoryShortLabel, STANCE_LABELS, type Stance } from '~/lib/categories'
 import type { CommentThread, FeedItem } from '~/lib/types'
-import { ArrowUpRightIcon, BookmarkIcon } from './icons'
+import { ArrowUpRightIcon } from './icons'
 import { Time } from './Time'
 
 interface DeepSheetProps {
   item: FeedItem | null
   activeTag?: string | null
-  isBookmarked: boolean
   isRead: boolean
   standalone?: boolean
-  onToggleBookmark: (item: FeedItem) => void
   onToggleRead: (item: FeedItem) => void
   onSelectTag?: (tag: string) => void
   onMobileBack?: () => void
@@ -56,8 +54,8 @@ function CommentNode({
 }
 
 export function DeepSheet({
-  item, activeTag, isBookmarked, isRead, standalone = false,
-  onToggleBookmark, onToggleRead, onSelectTag, onMobileBack,
+  item, activeTag, isRead, standalone = false,
+  onToggleRead, onSelectTag, onMobileBack,
 }: DeepSheetProps) {
   const scrollRef = useRef<HTMLElement>(null)
   const [progress, setProgress] = useState(0)
@@ -150,9 +148,6 @@ export function DeepSheet({
             <a className="act-btn" href={item.discussion_url} target="_blank" rel="noopener noreferrer">
               HN 讨论 <ArrowUpRightIcon />
             </a>
-            <button type="button" className={`act-btn ${isBookmarked ? 'active' : ''}`} onClick={() => onToggleBookmark(item)}>
-              <BookmarkIcon filled={isBookmarked} /> {isBookmarked ? '已收藏' : '收藏'}
-            </button>
             <button type="button" className={`act-btn ${copied ? 'active' : ''}`} onClick={copyPermalink}>
               {copied ? '已复制' : '链接'}
             </button>

@@ -1,12 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { FeedItem } from './types'
-
-export interface BookmarkSnapshot {
-  id: string
-  title_zh: string
-  url: string | null
-  saved_at: string
-}
 
 export interface ReaderPrefs {
   theme: 'light' | 'dark'
@@ -14,7 +7,7 @@ export interface ReaderPrefs {
   hideRead: boolean
 }
 
-const KEYS = { read: 'hnfeed:v1:read', bookmarks: 'hnfeed:v1:bookmarks', prefs: 'hnfeed:v1:prefs' }
+const KEYS = { read: 'hnfeed:v1:read', prefs: 'hnfeed:v1:prefs' }
 const DEFAULT_PREFS: ReaderPrefs = { theme: 'light', wireDensity: 'rich', hideRead: false }
 
 function readJson<T>(key: string, fallback: T): T {
@@ -37,7 +30,6 @@ function writeJson(key: string, value: unknown): void {
 export function useReaderState(autoMarkReadId?: string | null) {
   const [prefs, setPrefs] = useState<ReaderPrefs>(DEFAULT_PREFS)
   const [readIds, setReadIds] = useState<Set<string>>(() => new Set())
-  const [bookmarks, setBookmarks] = useState<Map<string, BookmarkSnapshot>>(() => new Map())
 
   useEffect(() => {
     const saved = readJson<Partial<ReaderPrefs> | null>(KEYS.prefs, null)
@@ -57,9 +49,6 @@ export function useReaderState(autoMarkReadId?: string | null) {
       writeJson(KEYS.read, arr.length > 2000 ? arr.slice(-2000) : arr)
     }
     setReadIds(reads)
-
-    const bms = readJson<BookmarkSnapshot[]>(KEYS.bookmarks, [])
-    setBookmarks(new Map(Array.isArray(bms) ? bms.map((b) => [b.id, b]) : []))
   }, [autoMarkReadId])
 
   const updatePrefs = useCallback((patch: Partial<ReaderPrefs>) => {
@@ -92,17 +81,5 @@ export function useReaderState(autoMarkReadId?: string | null) {
     })
   }, [])
 
-  const toggleBookmark = useCallback((item: FeedItem) => {
-    setBookmarks((prev) => {
-      const next = new Map(prev)
-      if (next.has(item.id)) next.delete(item.id)
-      else next.set(item.id, { id: item.id, title_zh: item.title_zh, url: item.url, saved_at: new Date().toISOString() })
-      writeJson(KEYS.bookmarks, Array.from(next.values()))
-      return next
-    })
-  }, [])
-
-  const bookmarkIds = useMemo(() => new Set(bookmarks.keys()), [bookmarks])
-
-  return { prefs, updatePrefs, readIds, markRead, toggleRead, bookmarks, bookmarkIds, toggleBookmark }
+  return { prefs, updatePrefs, readIds, markRead, toggleRead }
 }
