@@ -2,16 +2,20 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import httpx
 
-from types import SimpleNamespace
-
-from hn_collector.comment_pruner import prune_comments
+from hn_collector.comments import format_comment_tree
 from hn_collector.config import CollectorConfig
 from hn_collector.extractor import clean_html_text, extract_article
 from hn_collector.hn_client import classify_hn_type, extract_clean_domain
-from hn_collector.llm import LlmSynthesizer, LlmUsage, hydrate_featured_threads, hydrate_perspectives
+from hn_collector.llm import (
+    LlmSynthesizer,
+    LlmUsage,
+    hydrate_featured_threads,
+    hydrate_perspectives,
+)
 from hn_collector.models import (
     ExistingItemState,
     HnCandidate,
@@ -39,121 +43,135 @@ def _make_candidate(**overrides) -> HnCandidate:
     return HnCandidate(**base)
 
 
-def test_triage_state_machine() -> None:
+def _make_config(**overrides) -> CollectorConfig:
+    base = dict(
+        ingest_api_url="http://localhost:4173",
+        ingest_api_token="test-token",
+        openai_api_key="test-key",
+        openai_base_url="https://api.openai.com/v1",
+        openai_model="gpt-5-mini",
+        openai_reasoning_effort=None,
+        openai_temperature=None,
+        github_token=None,
+        story_min_points=100,
+        show_hn_min_points=50,
+        ask_hn_min_points=50,
+        lookback_hours=48,
+        refresh_min_new_comments=30,
+        refresh_min_interval_hours=2.0,
+        max_items_per_run=20,
+        max_context_chars=0,
+    )
+    base.update(overrides)
+    return CollectorConfig(**base)
+
+
+def test_triage_simple_incremental_rule() -> None:
     now = datetime(2026, 12, 10, 12, 0, 0, tzinfo=timezone.utc)
     cand = _make_candidate(num_comments=30)
 
     # 1. Never seen -> NEW
     assert decide_action(cand, None, now) == TriageAction.NEW
 
-    # 2. Seen recently, few new comments -> METRICS_ONLY
+    # 2. Delta < 30 -> METRICS_ONLY
     existing = ExistingItemState(
         id=cand.item_id,
         score=120,
         num_comments=25,
         last_summarized_comments=25,
         comment_refresh_count=0,
-        ingested_at=(now - timedelta(hours=2)).isoformat(),
+        ingested_at=(now - timedelta(hours=3)).isoformat(),
+        last_comment_refreshed_at=None,
         extraction_status="html",
     )
-    assert decide_action(cand, existing, now) == TriageAction.METRICS_ONLY
+    assert decide_action(_make_candidate(num_comments=50), existing, now) == TriageAction.METRICS_ONLY
 
-    # 3. 1st refresh triggered by >=50 comments and +15 delta
-    cand_hot = _make_candidate(num_comments=55)
-    assert decide_action(cand_hot, existing, now) == TriageAction.REFRESH_COMMENTS
+    # 3. Delta >= 30 AND elapsed >= 2h -> REFRESH_COMMENTS
+    assert decide_action(_make_candidate(num_comments=55), existing, now) == TriageAction.REFRESH_COMMENTS
 
-    # 4. 1st refresh triggered by >=6h age and +15 delta even if <50 comments
-    older = existing.model_copy(
+    # 4. Delta >= 30 BUT refreshed < 2h ago -> METRICS_ONLY (cooldown)
+    recently_refreshed = existing.model_copy(
         update={
-            "ingested_at": (now - timedelta(hours=7)).isoformat(),
-            "last_summarized_comments": 10,
+            "comment_refresh_count": 2,
+            "last_summarized_comments": 55,
+            "last_comment_refreshed_at": (now - timedelta(minutes=45)).isoformat(),
         }
     )
-    assert decide_action(_make_candidate(num_comments=26), older, now) == TriageAction.REFRESH_COMMENTS
+    assert decide_action(_make_candidate(num_comments=120), recently_refreshed, now) == TriageAction.METRICS_ONLY
 
-    # 5. 2nd refresh requires >=150 comments and >=1.8x last_summarized_comments
-    refreshed_once = existing.model_copy(
-        update={"comment_refresh_count": 1, "last_summarized_comments": 80}
+    # 5. No hard 2-refresh cap: once cooldown passes and +30 new comments arrive, refreshes again
+    cooled_down = recently_refreshed.model_copy(
+        update={"last_comment_refreshed_at": (now - timedelta(hours=3)).isoformat()}
     )
-    assert (
-        decide_action(_make_candidate(num_comments=140), refreshed_once, now)
-        == TriageAction.METRICS_ONLY
-    )
-    assert (
-        decide_action(_make_candidate(num_comments=160), refreshed_once, now)
-        == TriageAction.REFRESH_COMMENTS
-    )
-
-    # 6. Capped at 2 refreshes
-    refreshed_twice = refreshed_once.model_copy(update={"comment_refresh_count": 2})
-    assert (
-        decide_action(_make_candidate(num_comments=500), refreshed_twice, now)
-        == TriageAction.METRICS_ONLY
-    )
+    assert decide_action(_make_candidate(num_comments=120), cooled_down, now) == TriageAction.REFRESH_COMMENTS
 
 
-def test_comment_pruner_and_hydration() -> None:
+def test_full_comment_tree_and_hydration() -> None:
+    long_text = "Detailed first-hand Broadcom switch silicon analysis. " * 30  # > 1500 chars, must NOT truncate!
     roots = [
         RawCommentNode(
             id="100",
-            author="shorty",
+            author="deleted_user",
             created_at="2026-12-10T02:00:00Z",
-            text="nice!",  # < 25 chars -> filtered
+            text="[deleted]",
         ),
         RawCommentNode(
             id="200",
             author="silicon_vet",
             created_at="2026-12-10T02:05:00Z",
-            text="<p>Having worked on switch silicon at Broadcom for 9 years, 80% of verification goes into QoS and microburst buffers.</p>",
+            text=f"<p>{long_text}</p>",
             children=[
                 RawCommentNode(
                     id="201",
                     author="TanZeng",
                     created_at="2026-12-10T02:20:00Z",
-                    text="<p>100% agree! Preventing head-of-line starvation took three arbiter rewrites.</p>",
+                    text="<p>OP here, fixed in v2!</p>",  # short OP reply must NOT be dropped!
                 )
             ],
         ),
     ]
 
-    pruned = prune_comments(roots)
-    assert pruned.kept_count == 2
-    assert pruned.ref_index[1].id == "200"
-    assert pruned.ref_index[2].id == "201"
-    assert "[1] (@silicon_vet)" in pruned.transcript
-    assert "<p>" not in pruned.transcript
+    formatted = format_comment_tree(roots)
+    assert formatted.total_count == 2
+    assert formatted.ref_index[1].id == "200"
+    assert formatted.ref_index[2].id == "201"
+    assert "[1] (@silicon_vet)" in formatted.transcript
+    assert "  [2] (@TanZeng) OP here, fixed in v2!" in formatted.transcript
+    assert "<p>" not in formatted.transcript
+    assert "...\n" not in formatted.transcript
+    assert len(formatted.ref_index[1].text) > 1500
 
-    # Hydrate perspectives & threads by short integer ref — invalid ref 999 must be dropped
     perspectives = hydrate_perspectives(
         [
             LlmPerspectivePick(ref=1, stance="insight", summary_zh="QoS 与缓冲验证是商用交换机主要成本。"),
             LlmPerspectivePick(ref=999, stance="skeptical", summary_zh="编造的不存在评论"),
         ],
-        pruned.ref_index,
+        formatted.ref_index,
     )
     assert len(perspectives) == 1
     assert perspectives[0].author == "silicon_vet"
     assert perspectives[0].comment_id == "200"
 
-    picks = [
-        LlmThreadNodePick(
-            ref=1,
-            zh="在 Broadcom 写了 9 年交换芯片，80% 验证成本都在 QoS 和微突发缓冲。",
-            replies=[
-                LlmThreadNodePick(ref=2, zh="完全同意，防队头阻塞重写了三版仲裁器。"),
-                LlmThreadNodePick(ref=999, zh="编造的不存在评论"),
-            ],
-        ),
-        LlmThreadNodePick(ref=9999, zh="完全不存在的根评论"),
-    ]
-    hydrated = hydrate_featured_threads(picks, pruned.ref_index)
+    hydrated = hydrate_featured_threads(
+        [
+            LlmThreadNodePick(
+                ref=1,
+                zh="Broadcom 交换芯片完整深度复盘。",
+                replies=[
+                    LlmThreadNodePick(ref=2, zh="原作者回复：已在 v2 修复！"),
+                    LlmThreadNodePick(ref=999, zh="编造评论"),
+                ],
+            ),
+            LlmThreadNodePick(ref=9999, zh="不存在根评论"),
+        ],
+        formatted.ref_index,
+    )
     assert len(hydrated) == 1
     assert hydrated[0].id == "200"
     assert hydrated[0].author == "silicon_vet"
-    assert "Broadcom" in hydrated[0].en
+    assert hydrated[0].en == formatted.ref_index[1].text
     assert len(hydrated[0].replies) == 1
     assert hydrated[0].replies[0].id == "201"
-    assert hydrated[0].replies[0].author == "TanZeng"
 
 
 def test_hn_classification_and_extractor_degradation() -> None:
@@ -170,73 +188,43 @@ def test_hn_classification_and_extractor_degradation() -> None:
             assert res_media.status == "restricted"
             assert res_media.reason == "media_only"
 
-            res_text = await extract_article(
-                client,
-                None,
-                "<p>We migrated our Postgres cluster to SQLite for read-heavy workloads.</p>",
-            )
+            long_body = "PostgreSQL migration engineering notes. " * 500  # ~20,000 chars -> must NOT truncate when max_chars=0
+            res_text = await extract_article(client, None, f"<p>{long_body}</p>")
             assert res_text.status == "hn_text"
-            assert "Postgres" in res_text.text
+            assert len(res_text.text) > 19_000
 
     asyncio.run(check_extract())
 
 
-def _make_config(**overrides) -> CollectorConfig:
-    base = dict(
-        ingest_api_url="http://localhost:4173",
-        ingest_api_token="test-token",
-        openai_api_key="test-key",
-        openai_base_url="https://api.openai.com/v1",
-        openai_model="gpt-5-mini",
-        openai_reasoning_effort=None,
-        openai_temperature=None,
-        github_token=None,
-        story_min_points=100,
-        show_hn_min_points=50,
-        ask_hn_min_points=50,
-        lookback_hours=48,
-        max_llm_calls_per_run=20,
-        max_llm_calls_per_day=120,
-    )
-    base.update(overrides)
-    return CollectorConfig(**base)
-
-
-def test_llm_optional_params_and_completion() -> None:
-    # 1. Default: non-streaming; neither temperature nor reasoning_effort is sent
+def test_llm_optional_params_and_decoupled_calls() -> None:
     synth_default = LlmSynthesizer(_make_config())
     kw_default = synth_default._build_kwargs([{"role": "user", "content": "hi"}])
     assert "stream" not in kw_default
-    assert "stream_options" not in kw_default
     assert "temperature" not in kw_default
     assert "reasoning_effort" not in kw_default
 
-    # 2. Explicit temperature + reasoning_effort
-    synth_opts = LlmSynthesizer(
-        _make_config(openai_reasoning_effort="low", openai_temperature=0.2)
-    )
+    synth_opts = LlmSynthesizer(_make_config(openai_reasoning_effort="low", openai_temperature=0.2))
     kw_opts = synth_opts._build_kwargs([{"role": "user", "content": "hi"}])
     assert kw_opts["temperature"] == 0.2
     assert kw_opts["reasoning_effort"] == "low"
 
-    # 3. Non-streaming completion returns content and tracks usage
     async def fake_create(**_kwargs):
         return SimpleNamespace(
             choices=[
                 SimpleNamespace(
                     message=SimpleNamespace(
-                        content='{"comment_consensus_zh": "好评", "comment_perspectives": [], "featured_threads": []}'
+                        content='{"title_zh":"开源交换机 ASIC","tldr_zh":"用开源 EDA 流片交换机。","category":"hardware","tags":["ASIC"],"article_points_zh":["要点一","要点二"]}'
                     )
                 )
             ],
-            usage=SimpleNamespace(prompt_tokens=321, completion_tokens=45),
+            usage=SimpleNamespace(prompt_tokens=1500, completion_tokens=120),
         )
 
     synth_opts.client.chat.completions.create = fake_create  # type: ignore[method-assign]
     usage = LlmUsage()
-
-    raw = asyncio.run(synth_opts._complete_once([{"role": "user", "content": "hi"}], usage))
-    assert '"comment_consensus_zh": "好评"' in raw
+    out = asyncio.run(synth_opts.summarize_article(_make_candidate(), "Full article body...", usage))
+    assert out.title_zh == "开源交换机 ASIC"
+    assert out.category == "hardware"
     assert usage.calls == 1
-    assert usage.prompt_tokens == 321
-    assert usage.completion_tokens == 45
+    assert usage.prompt_tokens == 1500
+    assert usage.completion_tokens == 120

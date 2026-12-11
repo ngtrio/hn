@@ -4,7 +4,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-PROMPT_VERSION = "v1.0"
+PROMPT_VERSION = "v2.0"
 
 
 def load_dotenv(path: Path | None = None) -> None:
@@ -37,8 +37,10 @@ class CollectorConfig:
     show_hn_min_points: int = field(default_factory=lambda: _env("SHOW_HN_MIN_POINTS", int, 50))
     ask_hn_min_points: int = field(default_factory=lambda: _env("ASK_HN_MIN_POINTS", int, 50))
     lookback_hours: int = field(default_factory=lambda: _env("LOOKBACK_HOURS", int, 48))
-    max_llm_calls_per_run: int = field(default_factory=lambda: _env("MAX_LLM_CALLS_PER_RUN", int, 20))
-    max_llm_calls_per_day: int = field(default_factory=lambda: _env("MAX_LLM_CALLS_PER_DAY", int, 120))
+    refresh_min_new_comments: int = field(default_factory=lambda: _env("REFRESH_MIN_NEW_COMMENTS", int, 30))
+    refresh_min_interval_hours: float = field(default_factory=lambda: _env("REFRESH_MIN_INTERVAL_HOURS", float, 2.0))
+    max_items_per_run: int = field(default_factory=lambda: _env("MAX_ITEMS_PER_RUN", int, 20))
+    max_context_chars: int = field(default_factory=lambda: _env("MAX_CONTEXT_CHARS", int, 0))
     prompt_version: str = PROMPT_VERSION
 
     @classmethod

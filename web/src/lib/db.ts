@@ -115,26 +115,18 @@ export async function getItemById(db: D1Database, id: string): Promise<FeedItem 
   return row ? hydrateItem(row) : null
 }
 
-export async function getInternalState(db: D1Database, ids: string[], budgetWindowHours = 24) {
+export async function getInternalState(db: D1Database, ids: string[]) {
   const uniqueIds = Array.from(new Set(ids.map((s) => s.trim()).filter(Boolean)))
   const items: Record<string, Record<string, unknown>> = {}
   for (let i = 0; i < uniqueIds.length; i += 80) {
     const chunk = uniqueIds.slice(i, i + 80)
     const res = await db
-      .prepare(`SELECT id, score, num_comments, last_summarized_comments, comment_refresh_count, ingested_at, extraction_status FROM items WHERE id IN (${chunk.map(() => '?').join(',')})`)
+      .prepare(`SELECT id, score, num_comments, last_summarized_comments, comment_refresh_count, ingested_at, last_comment_refreshed_at, extraction_status FROM items WHERE id IN (${chunk.map(() => '?').join(',')})`)
       .bind(...chunk)
       .all<Record<string, unknown>>()
     for (const row of res.results ?? []) items[String(row.id)] = row
   }
-  const cutoff = new Date(Date.now() - budgetWindowHours * 3600_000).toISOString()
-  const budget = await db
-    .prepare('SELECT COALESCE(SUM(llm_calls), 0) AS llm_calls FROM sync_runs WHERE started_at >= ?')
-    .bind(cutoff)
-    .first<{ llm_calls: number }>()
-  return {
-    items,
-    budget_24h: { llm_calls: Number(budget?.llm_calls ?? 0) },
-  }
+  return { items }
 }
 
 export async function ingestBatch(db: D1Database, payload: IngestBatchPayload) {

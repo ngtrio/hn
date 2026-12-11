@@ -10,30 +10,48 @@ from pydantic import BaseModel
 from .config import CollectorConfig
 from .models import (
     ExtractionResult, HnCandidate, HydratedCommentThread, HydratedPerspective,
-    LlmFullOutput, LlmPerspectivePick, LlmRefreshOutput, LlmThreadNodePick, RawCommentNode,
+    LlmArticleOutput, LlmCommentsOutput, LlmPerspectivePick, LlmRestrictedOutput,
+    LlmThreadNodePick, RawCommentNode,
 )
 
 T = TypeVar("T", bound=BaseModel)
 
-FULL_SYSTEM_PROMPT = """You are a senior Chinese technical editor curating Hacker News for engineers. Output STRICT valid JSON only (no markdown fences).
-Rules:
-1. Idiomatic Simplified Chinese; keep tech terms (SQLite, ASIC, Rust, LLM) in English.
-2. `title_zh`: accurate punchy Chinese title. `tldr_zh`: 1 concise Chinese sentence.
-3. `category` (EXACTLY ONE): ai | programming | systems | opensource | web | data | security | hardware | business | science | culture | other.
-4. `tags`: 1-3 specific tags.
-5. `article_points_zh`: 3-5 technical takeaways when article text exists. HARD RULE: if `extraction_status=="restricted"` or article text is empty, return `[]`, NEVER invent article content, and prefix `tldr_zh` with "（基于 HN 讨论）".
-6. `comment_consensus_zh`: 1-2 sentences on overall HN sentiment & key debate.
-7. `comment_perspectives`: 2-4 real viewpoints (`ref`: exact integer number from `[N]` in comments, `stance`: insight|support|skeptical|related, 1-sentence `summary_zh`).
-8. `featured_threads`: 2-3 highest-signal threads (`{ref, zh, replies:[{ref, zh}]}`) using ONLY exact integer `[N]` refs from comments.
-JSON: {"title_zh":"","tldr_zh":"","category":"","tags":[""],"article_points_zh":[""],"comment_consensus_zh":"","comment_perspectives":[{"ref":1,"stance":"insight","summary_zh":""}],"featured_threads":[{"ref":1,"zh":"","replies":[{"ref":2,"zh":""}]}]}"""
+CATEGORY_RULE = "category (EXACTLY ONE): ai | programming | systems | opensource | web | data | security | hardware | business | science | culture | other."
 
-REFRESH_SYSTEM_PROMPT = """You are a senior Chinese technical editor refreshing HN community discussion insights. Output STRICT valid JSON only (no markdown fences).
+ARTICLE_SYSTEM_PROMPT = f"""You are a senior Chinese technical editor summarizing a Hacker News article for engineers. Output STRICT valid JSON only (no markdown fences).
 Rules:
-1. Idiomatic Simplified Chinese; keep tech terms in English.
-2. `comment_consensus_zh`: 1-2 sentences on overall sentiment & key debate.
-3. `comment_perspectives`: 2-4 real viewpoints (`ref`: exact integer `[N]` from comments, `stance`: insight|support|skeptical|related, 1-sentence `summary_zh`).
-4. `featured_threads`: 2-3 highest-signal threads (`{ref, zh, replies:[{ref, zh}]}`) using ONLY exact integer `[N]` refs from comments.
+1. Write crisp, idiomatic Simplified Chinese; keep standard tech terms (SQLite, ASIC, Rust, LLM, etc.) in English.
+2. `title_zh`: accurate, punchy Chinese title.
+3. `tldr_zh`: 1 concise Chinese sentence capturing the core takeaway.
+4. `{CATEGORY_RULE}`
+5. `tags`: 1-3 specific topic tags.
+6. `article_points_zh`: 2-8 concrete, high-signal technical takeaways proportional to article length and depth. Ground strictly in the provided article text; never fabricate facts.
+JSON: {{"title_zh":"","tldr_zh":"","category":"","tags":[""],"article_points_zh":[""]}}"""
+
+COMMENTS_SYSTEM_PROMPT = """You are a senior Chinese technical editor analyzing a full Hacker News discussion tree for engineers. Output STRICT valid JSON only (no markdown fences).
+Rules:
+1. Write crisp, idiomatic Simplified Chinese; keep standard tech terms in English.
+2. `comment_consensus_zh`: 1-2 sentences capturing the overall community sentiment and primary axis of debate.
+3. `comment_perspectives`: 2-6 diverse, substantive viewpoints (`ref`: exact integer from `[N]`, `stance`: insight|support|skeptical|related, 1-sentence `summary_zh`).
+4. `featured_threads`: select 2-5 highest-signal discussion threads (`{ref, zh, replies:[{ref, zh}]}`) using ONLY exact integer `[N]` refs from the tree.
+   Selection criteria:
+   - Prioritize domain practitioners' first-hand experience and OP (author) replies.
+   - Prioritize substantive back-and-forth exchanges (preserve meaningful multi-level replies, not just isolated one-liners).
+   - Cover complementary angles rather than repeating the same praise; naturally respect HN's top-down ordering.
+   - Translate each selected comment faithfully and completely into natural Simplified Chinese.
 JSON: {"comment_consensus_zh":"","comment_perspectives":[{"ref":1,"stance":"insight","summary_zh":""}],"featured_threads":[{"ref":1,"zh":"","replies":[{"ref":2,"zh":""}]}]}"""
+
+RESTRICTED_SYSTEM_PROMPT = f"""You are a senior Chinese technical editor summarizing a Hacker News submission whose original article could not be fetched (paywall/media/restricted). Output STRICT valid JSON only (no markdown fences).
+Rules:
+1. Write crisp, idiomatic Simplified Chinese; keep standard tech terms in English.
+2. NEVER invent or guess original article content. Base everything strictly on the submission title and HN comments.
+3. `title_zh`: accurate Chinese title. `tldr_zh`: 1 concise sentence prefixed with "（基于 HN 讨论）".
+4. `{CATEGORY_RULE}`
+5. `tags`: 1-3 specific topic tags.
+6. `comment_consensus_zh`: 1-2 sentences on overall sentiment & key debate.
+7. `comment_perspectives`: 2-6 substantive viewpoints (`ref`: exact integer from `[N]`, `stance`: insight|support|skeptical|related, 1-sentence `summary_zh`).
+8. `featured_threads`: select 2-5 highest-signal discussion threads (`{{ref, zh, replies:[{{ref, zh}}]}}`) prioritizing practitioners, OP replies, and substantive debates; translate faithfully and completely.
+JSON: {{"title_zh":"","tldr_zh":"","category":"","tags":[""],"comment_consensus_zh":"","comment_perspectives":[{{"ref":1,"stance":"insight","summary_zh":""}}],"featured_threads":[{{"ref":1,"zh":"","replies":[{{"ref":2,"zh":""}}]}}]}}"""
 
 
 @dataclass
@@ -46,7 +64,7 @@ class LlmUsage:
 def hydrate_perspectives(picks: list[LlmPerspectivePick], ref_index: dict[int, RawCommentNode]) -> list[HydratedPerspective]:
     seen: set[int] = set()
     out: list[HydratedPerspective] = []
-    for p in picks[:6]:
+    for p in picks[:8]:
         summary = p.summary_zh.strip()
         real = ref_index.get(p.ref)
         if not real or not summary or p.ref in seen:
@@ -66,16 +84,16 @@ def hydrate_featured_threads(picks: list[LlmThreadNodePick], ref_index: dict[int
         seen.add(pick.ref)
         return HydratedCommentThread(
             id=real.id, author=real.author, created_at=real.created_at, zh=zh, en=real.text,
-            replies=[c for r in pick.replies[:3] if (c := build(r)) is not None],
+            replies=[c for r in pick.replies[:6] if (c := build(r)) is not None],
         )
 
-    return [n for p in picks[:3] if (n := build(p)) is not None]
+    return [n for p in picks[:5] if (n := build(p)) is not None]
 
 
 class LlmSynthesizer:
     def __init__(self, config: CollectorConfig) -> None:
         self.config = config
-        self.client = AsyncOpenAI(api_key=config.openai_api_key, base_url=config.openai_base_url, timeout=120.0, max_retries=2)
+        self.client = AsyncOpenAI(api_key=config.openai_api_key, base_url=config.openai_base_url, timeout=180.0, max_retries=2)
 
     def _build_kwargs(self, messages: list[dict[str, str]]) -> dict[str, Any]:
         kw: dict[str, Any] = {"model": self.config.openai_model, "messages": messages, "response_format": {"type": "json_object"}}
@@ -97,20 +115,22 @@ class LlmSynthesizer:
         raw = await self._complete_once([{"role": "system", "content": system}, {"role": "user", "content": user}], usage)
         return schema.model_validate(json.loads(raw))
 
-    async def synthesize_full(
-        self, c: HnCandidate, ext: ExtractionResult, transcript: str,
-        ref_index: dict[int, RawCommentNode], usage: LlmUsage,
-    ) -> tuple[LlmFullOutput, list[HydratedPerspective], list[HydratedCommentThread]]:
-        body = ext.text if ext.status != "restricted" and ext.text else "(NO ARTICLE BODY — extraction_status=restricted; DO NOT GUESS)"
-        user = f"Title: {c.title_original}\nType: {c.hn_type} | Domain: {c.domain or 'HN'} | Author: {c.author or 'unknown'}\nScore: {c.score} pts, {c.num_comments} comments | extraction_status: {ext.status} ({ext.reason or 'none'})\n\n=== ARTICLE ===\n{body}\n\n=== HN COMMENTS ===\n{transcript or '(None)'}"
-        out = await self._call_json(FULL_SYSTEM_PROMPT, user, LlmFullOutput, usage)
-        if ext.status == "restricted":
-            out.article_points_zh = []
-        return out, hydrate_perspectives(out.comment_perspectives, ref_index), hydrate_featured_threads(out.featured_threads, ref_index)
+    async def summarize_article(self, c: HnCandidate, article_text: str, usage: LlmUsage) -> LlmArticleOutput:
+        user = f"Title: {c.title_original}\nType: {c.hn_type} | Domain: {c.domain or 'HN'} | Author: {c.author or 'unknown'}\n\n=== ARTICLE ===\n{article_text}"
+        return await self._call_json(ARTICLE_SYSTEM_PROMPT, user, LlmArticleOutput, usage)
 
-    async def synthesize_refresh(
+    async def analyze_comments(
         self, c: HnCandidate, transcript: str, ref_index: dict[int, RawCommentNode], usage: LlmUsage,
-    ) -> tuple[LlmRefreshOutput, list[HydratedPerspective], list[HydratedCommentThread]]:
-        user = f"Title: {c.title_original} ({c.score} pts, {c.num_comments} comments)\n\n=== HN COMMENTS ===\n{transcript or '(None)'}"
-        out = await self._call_json(REFRESH_SYSTEM_PROMPT, user, LlmRefreshOutput, usage)
+    ) -> tuple[str, list[HydratedPerspective], list[HydratedCommentThread]]:
+        if not transcript:
+            return "", [], []
+        user = f"Title: {c.title_original}\nOP: @{c.author or 'unknown'} | Score: {c.score} pts, {c.num_comments} comments\n\n=== HN COMMENTS ===\n{transcript}"
+        out = await self._call_json(COMMENTS_SYSTEM_PROMPT, user, LlmCommentsOutput, usage)
+        return out.comment_consensus_zh, hydrate_perspectives(out.comment_perspectives, ref_index), hydrate_featured_threads(out.featured_threads, ref_index)
+
+    async def synthesize_restricted(
+        self, c: HnCandidate, ext: ExtractionResult, transcript: str, ref_index: dict[int, RawCommentNode], usage: LlmUsage,
+    ) -> tuple[LlmRestrictedOutput, list[HydratedPerspective], list[HydratedCommentThread]]:
+        user = f"Title: {c.title_original}\nType: {c.hn_type} | Domain: {c.domain or 'HN'} | OP: @{c.author or 'unknown'}\nScore: {c.score} pts, {c.num_comments} comments | reason: {ext.reason or 'restricted'}\n\n=== HN COMMENTS ===\n{transcript or '(No comments yet)'}"
+        out = await self._call_json(RESTRICTED_SYSTEM_PROMPT, user, LlmRestrictedOutput, usage)
         return out, hydrate_perspectives(out.comment_perspectives, ref_index), hydrate_featured_threads(out.featured_threads, ref_index)

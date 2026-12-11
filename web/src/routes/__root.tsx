@@ -17,7 +17,7 @@ export const Route = createRootRoute({
       { title: 'HN 深度电讯 — Hacker News 中文 AI 深度快读站' },
       {
         name: 'description',
-        content: '面向中文技术读者的 Hacker News 深度快读站：中文导读、原文核心要点、社区共识交锋与高赞评论双语对照。',
+        content: '面向中文技术读者的 Hacker News 深度快读站：中文导读、原文核心要点、社区共识交锋与精选评论双语对照。',
       },
     ],
     links: [

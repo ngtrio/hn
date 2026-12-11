@@ -57,18 +57,25 @@ class LlmThreadNodePick(BaseModel):
     replies: list[LlmThreadNodePick] = Field(default_factory=list)
 
 
-class LlmRefreshOutput(BaseModel):
-    comment_consensus_zh: str = ""
-    comment_perspectives: list[LlmPerspectivePick] = Field(default_factory=list, max_length=6)
-    featured_threads: list[LlmThreadNodePick] = Field(default_factory=list, max_length=4)
-
-
-class LlmFullOutput(LlmRefreshOutput):
+class LlmArticleOutput(BaseModel):
     title_zh: str = Field(min_length=1)
     tldr_zh: str = Field(min_length=1)
     category: CategoryId = "other"
     tags: list[str] = Field(default_factory=list, max_length=5)
-    article_points_zh: list[str] = Field(default_factory=list, max_length=6)
+    article_points_zh: list[str] = Field(default_factory=list, max_length=10)
+
+
+class LlmCommentsOutput(BaseModel):
+    comment_consensus_zh: str = ""
+    comment_perspectives: list[LlmPerspectivePick] = Field(default_factory=list, max_length=8)
+    featured_threads: list[LlmThreadNodePick] = Field(default_factory=list, max_length=6)
+
+
+class LlmRestrictedOutput(LlmCommentsOutput):
+    title_zh: str = Field(min_length=1)
+    tldr_zh: str = Field(min_length=1)
+    category: CategoryId = "other"
+    tags: list[str] = Field(default_factory=list, max_length=5)
 
 
 class HydratedPerspective(BaseModel):
@@ -94,13 +101,9 @@ class ExistingItemState(BaseModel):
     last_summarized_comments: int
     comment_refresh_count: int
     ingested_at: str
+    last_comment_refreshed_at: str | None = None
     extraction_status: str
-
-
-class BudgetWindowState(BaseModel):
-    llm_calls: int = 0
 
 
 class InternalStateResponse(BaseModel):
     items: dict[str, ExistingItemState] = Field(default_factory=dict)
-    budget_24h: BudgetWindowState = Field(default_factory=BudgetWindowState)

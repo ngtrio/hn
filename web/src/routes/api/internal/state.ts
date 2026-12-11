@@ -11,8 +11,7 @@ export const Route = createFileRoute('/api/internal/state')({
         if (authErr) return authErr
         const url = new URL(request.url)
         const ids = (url.searchParams.get('ids') ?? '').split(',').map((s) => s.trim()).filter(Boolean)
-        const hours = Math.min(Math.max(Number(url.searchParams.get('budget_window_hours') ?? '24') || 24, 1), 168)
-        return Response.json(await getInternalState(env.DB, ids, hours))
+        return Response.json(await getInternalState(env.DB, ids))
       },
     },
   },

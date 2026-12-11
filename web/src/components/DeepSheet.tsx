@@ -126,7 +126,7 @@ export function DeepSheet({
             <span className={`tag-inline ${item.extraction_status === 'restricted' ? 'warn' : ''}`}>
               {item.extraction_status.toUpperCase()}
             </span>
-            {item.comment_refresh_count > 0 && <span className="tag-inline">评论已二次提炼</span>}
+            {item.comment_refresh_count > 0 && <span className="tag-inline">评论已更新</span>}
             {item.author && <span>@{item.author}</span>}
           </div>
           <span>{formatDateTime(item.ingested_at)}</span>
@@ -232,7 +232,7 @@ export function DeepSheet({
 
       <section className="band-threads">
         <div className="sec-bar">
-          <span>HN 高赞真实评论楼层</span>
+          <span>HN 精选评论楼层</span>
           <div className="row-wrap" style={{ gap: '10px', fontFamily: 'var(--font-sans)', fontWeight: 500 }}>
             {item.featured_threads.length > 0 && (
               <button type="button" className={`nav-btn ${showEn ? 'active' : ''}`} onClick={() => setShowEn((v) => !v)}>
@@ -251,7 +251,7 @@ export function DeepSheet({
             ))}
           </div>
         ) : (
-          <div className="muted" style={{ fontSize: '12.5px' }}>暂无高赞评论楼层，点击右上角前往 HN 查看实时讨论。</div>
+          <div className="muted" style={{ fontSize: '12.5px' }}>暂无精选评论楼层，点击右上角前往 HN 查看实时讨论。</div>
         )}
       </section>
     </article>
