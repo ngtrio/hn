@@ -191,12 +191,12 @@ def _make_config(**overrides) -> CollectorConfig:
     return CollectorConfig(**base)
 
 
-def test_llm_optional_params_and_streaming() -> None:
-    # 1. Default: always streams; neither temperature nor reasoning_effort is sent
+def test_llm_optional_params_and_completion() -> None:
+    # 1. Default: non-streaming; neither temperature nor reasoning_effort is sent
     synth_default = LlmSynthesizer(_make_config())
     kw_default = synth_default._build_kwargs([{"role": "user", "content": "hi"}])
-    assert kw_default["stream"] is True
-    assert kw_default["stream_options"] == {"include_usage": True}
+    assert "stream" not in kw_default
+    assert "stream_options" not in kw_default
     assert "temperature" not in kw_default
     assert "reasoning_effort" not in kw_default
 
@@ -208,34 +208,23 @@ def test_llm_optional_params_and_streaming() -> None:
     assert kw_opts["temperature"] == 0.2
     assert kw_opts["reasoning_effort"] == "low"
 
-    # 3. Streaming reassembles chunks and captures usage
-    async def fake_stream():
-        yield SimpleNamespace(
-            choices=[SimpleNamespace(delta=SimpleNamespace(content='{"comment_consensus_zh": "好'))],
-            usage=None,
-        )
-        yield SimpleNamespace(
+    # 3. Non-streaming completion returns content and tracks usage
+    async def fake_create(**_kwargs):
+        return SimpleNamespace(
             choices=[
                 SimpleNamespace(
-                    delta=SimpleNamespace(
-                        content='评", "comment_perspectives": [], "featured_threads": []}'
+                    message=SimpleNamespace(
+                        content='{"comment_consensus_zh": "好评", "comment_perspectives": [], "featured_threads": []}'
                     )
                 )
             ],
-            usage=None,
-        )
-        yield SimpleNamespace(
-            choices=[],
             usage=SimpleNamespace(prompt_tokens=321, completion_tokens=45),
         )
-
-    async def fake_create(**_kwargs):
-        return fake_stream()
 
     synth_opts.client.chat.completions.create = fake_create  # type: ignore[method-assign]
     usage = LlmUsage()
 
-    raw = asyncio.run(synth_opts._stream_once([{"role": "user", "content": "hi"}], usage))
+    raw = asyncio.run(synth_opts._complete_once([{"role": "user", "content": "hi"}], usage))
     assert '"comment_consensus_zh": "好评"' in raw
     assert usage.calls == 1
     assert usage.prompt_tokens == 321

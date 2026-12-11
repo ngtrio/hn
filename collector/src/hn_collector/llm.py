@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
-from openai import AsyncOpenAI, BadRequestError
+from openai import AsyncOpenAI
 from pydantic import BaseModel, ValidationError
 
 from .config import CollectorConfig
@@ -65,41 +65,27 @@ class LlmSynthesizer:
         self.config = config
         self.client = AsyncOpenAI(api_key=config.openai_api_key, base_url=config.openai_base_url, timeout=120.0, max_retries=2)
 
-    def _build_kwargs(self, messages: list[dict[str, str]], *, include_usage: bool = True) -> dict[str, Any]:
-        kw: dict[str, Any] = {"model": self.config.openai_model, "messages": messages, "response_format": {"type": "json_object"}, "stream": True}
-        if include_usage:
-            kw["stream_options"] = {"include_usage": True}
+    def _build_kwargs(self, messages: list[dict[str, str]]) -> dict[str, Any]:
+        kw: dict[str, Any] = {"model": self.config.openai_model, "messages": messages, "response_format": {"type": "json_object"}}
         if self.config.openai_temperature is not None:
             kw["temperature"] = self.config.openai_temperature
         if self.config.openai_reasoning_effort:
             kw["reasoning_effort"] = self.config.openai_reasoning_effort
         return kw
 
-    async def _stream_once(self, messages: list[dict[str, str]], usage: LlmUsage) -> str:
-        try:
-            stream = await self.client.chat.completions.create(**self._build_kwargs(messages, include_usage=True))
-        except BadRequestError as exc:
-            if "stream_options" not in str(exc).lower():
-                raise
-            stream = await self.client.chat.completions.create(**self._build_kwargs(messages, include_usage=False))
-
+    async def _complete_once(self, messages: list[dict[str, str]], usage: LlmUsage) -> str:
+        resp = await self.client.chat.completions.create(**self._build_kwargs(messages))
         usage.calls += 1
-        parts: list[str] = []
-        async for chunk in stream:
-            if getattr(chunk, "usage", None):
-                usage.prompt_tokens += int(chunk.usage.prompt_tokens or 0)
-                usage.completion_tokens += int(chunk.usage.completion_tokens or 0)
-            choices = getattr(chunk, "choices", None) or []
-            delta = getattr(choices[0], "delta", None) if choices else None
-            if delta and getattr(delta, "content", None):
-                parts.append(delta.content)
-        return "".join(parts)
+        if resp.usage:
+            usage.prompt_tokens += int(resp.usage.prompt_tokens or 0)
+            usage.completion_tokens += int(resp.usage.completion_tokens or 0)
+        return resp.choices[0].message.content or ""
 
     async def _call_json(self, system: str, user: str, schema: type[T], usage: LlmUsage) -> T:
         msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
         last_err: Exception | None = None
         for attempt in range(2):
-            raw = await self._stream_once(msgs, usage)
+            raw = await self._complete_once(msgs, usage)
             try:
                 return schema.model_validate(json.loads(_FENCE_RE.sub("", raw.strip()).strip()))
             except (json.JSONDecodeError, ValidationError) as exc:
