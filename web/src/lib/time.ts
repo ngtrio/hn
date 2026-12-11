@@ -15,7 +15,11 @@ function shanghaiParts(iso: string) {
   return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` }
 }
 
-export const formatTimeHM = (iso: string) => shanghaiParts(iso).time
+export const formatMonthDayTime = (iso: string) => {
+  const { date, time } = shanghaiParts(iso)
+  const md = date.length >= 10 ? date.slice(5) : date
+  return time ? `${md} ${time}` : md
+}
 export const formatDateTime = (iso: string) => {
   const { date, time } = shanghaiParts(iso)
   return time ? `${date} ${time}` : date

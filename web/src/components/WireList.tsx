@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { getCategoryShortLabel } from '~/lib/categories'
-import { formatDateGroupLabel, formatTimeHM } from '~/lib/time'
+import { formatDateGroupLabel, formatMonthDayTime } from '~/lib/time'
 import type { FeedItem, SortMode } from '~/lib/types'
 import { BookmarkIcon } from './icons'
 
@@ -83,7 +83,7 @@ export function WireList({
                         {item.hn_type === 'ask_hn' && <span className="wr-badge">ASK</span>}
                         {item.extraction_status === 'restricted' && <span className="wr-warn">仅评论</span>}
                         <span>{item.domain || 'HN'}</span>
-                        <span style={{ marginLeft: 'auto' }}>{formatTimeHM(item.ingested_at)}</span>
+                        <span style={{ marginLeft: 'auto' }}>{formatMonthDayTime(item.published_at)}</span>
                       </div>
                     </div>
                     <button

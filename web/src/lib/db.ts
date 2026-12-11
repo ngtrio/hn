@@ -79,9 +79,9 @@ export async function listItems(db: D1Database, query: FeedQuery = {}): Promise<
   buildSearchClause(query.q, where, bindings)
 
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : ''
-  const orderSql = query.sort === 'score' ? 'ORDER BY i.score DESC, i.ingested_at DESC'
-    : query.sort === 'comments' ? 'ORDER BY i.num_comments DESC, i.ingested_at DESC'
-      : 'ORDER BY i.ingested_at DESC'
+  const orderSql = query.sort === 'score' ? 'ORDER BY i.score DESC, i.published_at DESC'
+    : query.sort === 'comments' ? 'ORDER BY i.num_comments DESC, i.published_at DESC'
+      : 'ORDER BY i.ingested_at DESC, i.published_at DESC'
   const limit = Math.min(Math.max(query.limit ?? 80, 1), 200)
 
   const [itemsRes, catRes, typeRes] = await db.batch([
@@ -105,7 +105,7 @@ export async function searchItems(db: D1Database, q: string, limit = 12): Promis
   const where: string[] = []
   const bindings: unknown[] = []
   buildSearchClause(q, where, bindings)
-  const sql = `SELECT i.* FROM items i ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY i.ingested_at DESC LIMIT ?`
+  const sql = `SELECT i.* FROM items i ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY i.ingested_at DESC, i.published_at DESC LIMIT ?`
   const res = await db.prepare(sql).bind(...bindings, Math.min(Math.max(limit, 1), 30)).all<RawItemRow>()
   return (res.results ?? []).map(hydrateItem)
 }

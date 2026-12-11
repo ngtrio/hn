@@ -129,7 +129,7 @@ export function DeepSheet({
             {item.comment_refresh_count > 0 && <span className="tag-inline">评论已更新</span>}
             {item.author && <span>@{item.author}</span>}
           </div>
-          <span>{formatDateTime(item.ingested_at)}</span>
+          <span>{formatDateTime(item.published_at)}</span>
         </div>
 
         <h1 className="sheet-h1">{item.title_zh}</h1>
