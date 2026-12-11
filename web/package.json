@@ -3,10 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite dev --port 3000",
+    "dev": "vite dev --port 4173",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "preview": "vite preview --port 3000",
+    "preview": "vite preview --port 4173",
     "deploy": "pnpm build && wrangler deploy",
     "cf-typegen": "wrangler types",
     "db:migrate:local": "wrangler d1 migrations apply hn-feed-db --local",

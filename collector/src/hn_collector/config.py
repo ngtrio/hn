@@ -80,7 +80,7 @@ class CollectorConfig:
         in_cost = os.environ.get("LLM_INPUT_COST_PER_1M", "").strip()
         out_cost = os.environ.get("LLM_OUTPUT_COST_PER_1M", "").strip()
         return cls(
-            ingest_api_url=os.environ.get("INGEST_API_URL", "http://localhost:3000").rstrip("/"),
+            ingest_api_url=os.environ.get("INGEST_API_URL", "http://localhost:4173").rstrip("/"),
             ingest_api_token=os.environ.get("INGEST_API_TOKEN", "").strip(),
             openai_api_key=os.environ.get("OPENAI_API_KEY", "").strip(),
             openai_base_url=os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/"),

@@ -32,7 +32,7 @@ pnpm db:migrate:local
 pnpm dev
 ```
 
-打开 `http://localhost:3000` 查看主阅读台，以及：
+打开 `http://localhost:4173` 查看主阅读台，以及：
 - `/post/<id>`：单篇独立永久链接（带 OG/SEO 元数据）
 - `/stats`：同步任务与 LLM 成本监控页
 - `/feed.xml`：Atom 1.0 订阅源（支持 `?type=` / `?cat=` / `?tag=`）
