@@ -6,6 +6,7 @@ import logging
 import sys
 import time
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlparse
 
 import httpx
 
@@ -19,6 +20,8 @@ from .triage import TriageAction, decide_action
 
 SHANGHAI_TZ = timezone(timedelta(hours=8))
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+for _noisy in ("httpx", "httpcore", "openai"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
 logger = logging.getLogger("hn_collector")
 
 
@@ -72,6 +75,7 @@ async def run_collector(*, dry_run: bool = False, limit: int | None = None) -> i
                 work.append((action, cand, existing))
 
         logger.info("Discovered %d HN candidates (%d queued, concurrency=%d)", len(candidates), len(work), cfg.concurrency)
+        api_host = urlparse(cfg.openai_base_url).netloc
         sem = asyncio.Semaphore(cfg.concurrency)
 
         async def process_item(action: TriageAction, cand, existing) -> None:
@@ -155,8 +159,13 @@ async def run_collector(*, dry_run: bool = False, limit: int | None = None) -> i
                             "model_name": cfg.openai_model, "prompt_version": cfg.prompt_version,
                         })
                 except Exception as exc:
-                    logger.exception("Failed processing %s", cand.item_id)
-                    errors.append(f"{cand.item_id}: {exc}"[:240])
+                    msg = str(exc)
+                    if cfg.openai_base_url:
+                        msg = msg.replace(cfg.openai_base_url, "[REDACTED_API]")
+                    if api_host:
+                        msg = msg.replace(api_host, "[REDACTED_HOST]")
+                    logger.error("Failed processing %s: %s", cand.item_id, msg)
+                    errors.append(f"{cand.item_id}: {msg}"[:240])
 
         try:
             if work:
