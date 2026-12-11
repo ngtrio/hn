@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
-import { getCategoryShortLabel, STANCE_LABELS, type Stance } from '~/lib/categories'
+import { getCategoryShortLabel } from '~/lib/categories'
 import type { CommentThread, FeedItem } from '~/lib/types'
 import { ArrowUpRightIcon } from './icons'
 import { Time } from './Time'
@@ -34,6 +34,15 @@ function CommentNode({
         </button>
         <span className="hn-author">@{node.author}</span>
         <Time iso={node.created_at} className="tnum" />
+        <a
+          href={`https://news.ycombinator.com/item?id=${encodeURIComponent(node.id)}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="hn-ext"
+          title="在 HN 查看该评论"
+        >
+          ↗
+        </a>
         {isClosed && <span>({replies.length + 1} 条已折叠)</span>}
       </div>
       {!isClosed && (
@@ -59,13 +68,11 @@ export function DeepSheet({
 }: DeepSheetProps) {
   const scrollRef = useRef<HTMLElement>(null)
   const [progress, setProgress] = useState(0)
-  const [stance, setStance] = useState<'all' | Stance>('all')
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
   const [showEn, setShowEn] = useState(true)
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
-    setStance('all')
     setCollapsed(new Set())
     setCopied(false)
     setProgress(0)
@@ -79,10 +86,6 @@ export function DeepSheet({
       </div>
     )
   }
-
-  const stanceCounts: Partial<Record<Stance, number>> = {}
-  for (const p of item.comment_perspectives) stanceCounts[p.stance] = (stanceCounts[p.stance] ?? 0) + 1
-  const perspectives = stance === 'all' ? item.comment_perspectives : item.comment_perspectives.filter((p) => p.stance === stance)
 
   const toggleComment = (id: string) =>
     setCollapsed((prev) => {
@@ -161,72 +164,41 @@ export function DeepSheet({
         </div>
       </div>
 
-      <div className="band-split">
-        <section className="band-cell">
-          <div className="sec-bar">
-            <span>原文核心要点</span>
-            <span>{item.domain || 'HN'}</span>
+      <section className="band-section">
+        <div className="sec-bar">
+          <span>原文核心要点</span>
+          <span>{item.domain || 'HN'}</span>
+        </div>
+        {item.extraction_status === 'restricted' || !item.article_points_zh.length ? (
+          <div className="warn-inline">
+            <strong>诚实降级 · 未抓取正文</strong><br />
+            链接为{item.extraction_reason === 'media_only' ? '视频/多媒体内容' : '付费墙或访问限制页面'}，禁用模型脑补，请直接阅读下方真实 HN 社区讨论。
           </div>
-          {item.extraction_status === 'restricted' || !item.article_points_zh.length ? (
-            <div className="warn-inline">
-              <strong>诚实降级 · 未抓取正文</strong><br />
-              链接为{item.extraction_reason === 'media_only' ? '视频/多媒体内容' : '付费墙或访问限制页面'}，禁用模型脑补，请阅读右栏与下方真实 HN 社区讨论。
-            </div>
-          ) : (
-            <ol className="pts-ol">
-              {item.article_points_zh.map((pt, i) => (
-                <li key={i}><span className="pts-n">{String(i + 1).padStart(2, '0')}</span><span>{pt}</span></li>
-              ))}
-            </ol>
-          )}
-          {item.tags.length > 0 && (
-            <div className="row-wrap" style={{ marginTop: '12px' }}>
-              {item.tags.map((tag) =>
-                onSelectTag ? (
-                  <button key={tag} type="button" className={`tag-inline ${activeTag?.toLowerCase() === tag.toLowerCase() ? 'accent' : ''}`} onClick={() => onSelectTag(tag)}>
-                    #{tag}
-                  </button>
-                ) : (
-                  <Link key={tag} to="/" search={{ tag }} className="tag-inline">#{tag}</Link>
-                ),
-              )}
-            </div>
-          )}
-        </section>
-
-        <section className="band-cell">
-          <div className="sec-bar">
-            <span>HN 社区共识与交锋</span>
-            <div className="row-wrap" style={{ gap: '3px' }}>
-              <button type="button" className={`nav-btn xs ${stance === 'all' ? 'active' : ''}`} onClick={() => setStance('all')}>全</button>
-              {(Object.entries(stanceCounts) as Array<[Stance, number]>).map(([st, cnt]) => (
-                <button key={st} type="button" className={`nav-btn xs ${stance === st ? 'active' : ''}`} onClick={() => setStance(st)}>
-                  {STANCE_LABELS[st]}{cnt}
+        ) : (
+          <ol className="pts-ol">
+            {item.article_points_zh.map((pt, i) => (
+              <li key={i}><span className="pts-n">{String(i + 1).padStart(2, '0')}</span><span>{pt}</span></li>
+            ))}
+          </ol>
+        )}
+        {item.tags.length > 0 && (
+          <div className="row-wrap" style={{ marginTop: '12px' }}>
+            {item.tags.map((tag) =>
+              onSelectTag ? (
+                <button key={tag} type="button" className={`tag-inline ${activeTag?.toLowerCase() === tag.toLowerCase() ? 'accent' : ''}`} onClick={() => onSelectTag(tag)}>
+                  #{tag}
                 </button>
-              ))}
-            </div>
+              ) : (
+                <Link key={tag} to="/" search={{ tag }} className="tag-inline">#{tag}</Link>
+              ),
+            )}
           </div>
-          <p className={item.comment_consensus_zh ? 'consensus-p' : 'muted'} style={{ marginBottom: '8px' }}>
-            {item.comment_consensus_zh || '暂无社区讨论总结。'}
-          </p>
-          {perspectives.map((p, i) => (
-            <div key={`${p.comment_id}-${i}`} className="persp-row">
-              <span className={`stance-pill ${p.stance}`}>{STANCE_LABELS[p.stance] ?? p.stance}</span>
-              {p.summary_zh}
-              <span className="tnum muted" style={{ fontSize: '11px', marginLeft: '4px' }}>
-                — @{p.author}
-                {p.comment_id && (
-                  <a href={`https://news.ycombinator.com/item?id=${encodeURIComponent(p.comment_id)}`} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)', marginLeft: '3px' }}>↗</a>
-                )}
-              </span>
-            </div>
-          ))}
-        </section>
-      </div>
+        )}
+      </section>
 
       <section className="band-threads">
         <div className="sec-bar">
-          <span>HN 精选评论楼层</span>
+          <span>HN 社区讨论</span>
           <div className="row-wrap" style={{ gap: '10px', fontFamily: 'var(--font-sans)', fontWeight: 500 }}>
             {item.featured_threads.length > 0 && (
               <button type="button" className={`nav-btn ${showEn ? 'active' : ''}`} onClick={() => setShowEn((v) => !v)}>
@@ -238,14 +210,30 @@ export function DeepSheet({
             </a>
           </div>
         </div>
+
+        {item.comment_consensus_zh && (
+          <p className="consensus-p">{item.comment_consensus_zh}</p>
+        )}
+
         {item.featured_threads.length > 0 ? (
-          <div className="hn-tree">
-            {item.featured_threads.map((n) => (
-              <CommentNode key={n.id} node={n} collapsed={collapsed} showEn={showEn} onToggle={toggleComment} />
+          <div className="thread-groups">
+            {item.featured_threads.map((n, i) => (
+              <div key={n.id} className="thread-group">
+                {(n.topic_zh || n.summary_zh) && (
+                  <div className="thread-point">
+                    <span className="pts-n">{String(i + 1).padStart(2, '0')}</span>
+                    <div className="thread-point-body">
+                      {n.topic_zh && <span className="tag-inline accent">{n.topic_zh}</span>}
+                      {n.summary_zh && <span className="thread-summary">{n.summary_zh}</span>}
+                    </div>
+                  </div>
+                )}
+                <CommentNode node={n} collapsed={collapsed} showEn={showEn} onToggle={toggleComment} />
+              </div>
             ))}
           </div>
         ) : (
-          <div className="muted" style={{ fontSize: '12.5px' }}>暂无精选评论楼层，点击右上角前往 HN 查看实时讨论。</div>
+          <div className="muted" style={{ fontSize: '12.5px' }}>暂无精选讨论，点击右上角前往 HN 查看实时评论。</div>
         )}
       </section>
     </article>

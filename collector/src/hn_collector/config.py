@@ -4,7 +4,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-PROMPT_VERSION = "v2.0"
+PROMPT_VERSION = "v2.1"
 
 
 def load_dotenv(path: Path | None = None) -> None:

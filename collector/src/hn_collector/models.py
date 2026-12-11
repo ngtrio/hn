@@ -10,7 +10,6 @@ CategoryId = Literal[
 ]
 HnType = Literal["story", "show_hn", "ask_hn", "poll"]
 ExtractionStatus = Literal["html", "github", "pdf", "hn_text", "restricted"]
-Stance = Literal["insight", "support", "skeptical", "related"]
 
 
 class HnCandidate(BaseModel):
@@ -45,16 +44,15 @@ class ExtractionResult(BaseModel):
     text: str = ""
 
 
-class LlmPerspectivePick(BaseModel):
-    ref: int
-    stance: Stance
-    summary_zh: str
-
-
 class LlmThreadNodePick(BaseModel):
     ref: int
     zh: str
     replies: list[LlmThreadNodePick] = Field(default_factory=list)
+
+
+class LlmFeaturedThreadPick(LlmThreadNodePick):
+    topic_zh: str = ""
+    summary_zh: str = ""
 
 
 class LlmArticleOutput(BaseModel):
@@ -67,8 +65,7 @@ class LlmArticleOutput(BaseModel):
 
 class LlmCommentsOutput(BaseModel):
     comment_consensus_zh: str = ""
-    comment_perspectives: list[LlmPerspectivePick] = Field(default_factory=list, max_length=8)
-    featured_threads: list[LlmThreadNodePick] = Field(default_factory=list, max_length=6)
+    featured_threads: list[LlmFeaturedThreadPick] = Field(default_factory=list, max_length=6)
 
 
 class LlmRestrictedOutput(LlmCommentsOutput):
@@ -78,19 +75,14 @@ class LlmRestrictedOutput(LlmCommentsOutput):
     tags: list[str] = Field(default_factory=list, max_length=5)
 
 
-class HydratedPerspective(BaseModel):
-    stance: Stance
-    author: str
-    comment_id: str
-    summary_zh: str
-
-
 class HydratedCommentThread(BaseModel):
     id: str
     author: str
     created_at: str
     zh: str
     en: str
+    topic_zh: str | None = None
+    summary_zh: str | None = None
     replies: list[HydratedCommentThread] = Field(default_factory=list)
 
 

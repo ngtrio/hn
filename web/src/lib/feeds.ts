@@ -1,4 +1,4 @@
-import { getCategoryLabel, STANCE_LABELS } from './categories'
+import { getCategoryLabel } from './categories'
 import { listItems } from './db'
 import type { FeedItem } from './types'
 
@@ -16,9 +16,12 @@ function renderHtml(item: FeedItem, base: string): string {
   } else if (item.extraction_status === 'restricted') {
     out.push('<p><em>原文受限未抓取正文，以下内容基于 HN 社区讨论提炼。</em></p>')
   }
-  if (item.comment_consensus_zh) out.push(`<h3>HN 社区共识与交锋</h3><p>${escXml(item.comment_consensus_zh)}</p>`)
-  if (item.comment_perspectives.length) {
-    out.push(`<ul>${item.comment_perspectives.map((p) => `<li>[${escXml(STANCE_LABELS[p.stance] ?? p.stance)}] ${escXml(p.summary_zh)} — @${escXml(p.author)}</li>`).join('')}</ul>`)
+  if (item.comment_consensus_zh) out.push(`<h3>HN 社区讨论</h3><p>${escXml(item.comment_consensus_zh)}</p>`)
+  const topicThreads = item.featured_threads.filter((t) => t.topic_zh || t.summary_zh)
+  if (topicThreads.length) {
+    out.push(
+      `<ul>${topicThreads.map((t) => `<li>${t.topic_zh ? `<strong>[${escXml(t.topic_zh)}]</strong> ` : ''}${escXml(t.summary_zh || t.zh)} — @${escXml(t.author)}</li>`).join('')}</ul>`,
+    )
   }
   const links = [
     item.url ? `<a href="${escXml(item.url)}">阅读原文</a>` : '',

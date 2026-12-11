@@ -1,15 +1,12 @@
-import type { CategoryId, Stance } from './categories'
+import type { CategoryId } from './categories'
 
 export type HnType = 'story' | 'show_hn' | 'ask_hn' | 'poll'
 export type ExtractionStatus = 'html' | 'github' | 'pdf' | 'hn_text' | 'restricted'
 export type SortMode = 'latest' | 'score' | 'comments'
 
-export interface CommentPerspective {
-  stance: Stance; author: string; comment_id: string; summary_zh: string
-}
-
 export interface CommentThread {
-  id: string; author: string; created_at: string; zh: string; en?: string; replies?: CommentThread[]
+  id: string; author: string; created_at: string; zh: string; en?: string
+  topic_zh?: string; summary_zh?: string; replies?: CommentThread[]
 }
 
 export interface FeedItem {
@@ -17,7 +14,7 @@ export interface FeedItem {
   url: string | null; discussion_url: string; domain: string | null; author: string | null
   title_original: string; original_language: string; title_zh: string; tldr_zh: string
   category: CategoryId; tags: string[]; article_points_zh: string[]
-  comment_consensus_zh: string | null; comment_perspectives: CommentPerspective[]; featured_threads: CommentThread[]
+  comment_consensus_zh: string | null; featured_threads: CommentThread[]
   extraction_status: ExtractionStatus; extraction_reason: string | null
   score: number; num_comments: number; last_summarized_comments: number
   comment_refresh_count: number; last_comment_refreshed_at: string | null
@@ -59,7 +56,7 @@ export type UpsertFullItemInput = Omit<
 
 export type RefreshCommentsItemInput = Pick<
   FeedItem,
-  'id' | 'comment_consensus_zh' | 'comment_perspectives' | 'featured_threads' | 'score' | 'num_comments' | 'last_summarized_comments' | 'comment_refresh_count' | 'metrics_updated_at'
+  'id' | 'comment_consensus_zh' | 'featured_threads' | 'score' | 'num_comments' | 'last_summarized_comments' | 'comment_refresh_count' | 'metrics_updated_at'
 > & { last_comment_refreshed_at: string; model_name?: string | null; prompt_version?: string | null }
 
 export type UpdateMetricsItemInput = Pick<FeedItem, 'id' | 'score' | 'num_comments' | 'metrics_updated_at'>

@@ -15,13 +15,12 @@ from hn_collector.llm import (
     LlmSynthesizer,
     LlmUsage,
     hydrate_featured_threads,
-    hydrate_perspectives,
 )
 from hn_collector.models import (
     ExistingItemState,
     ExtractionResult,
     HnCandidate,
-    LlmPerspectivePick,
+    LlmFeaturedThreadPick,
     LlmThreadNodePick,
     RawCommentNode,
 )
@@ -144,20 +143,11 @@ def test_full_comment_tree_and_hydration() -> None:
     assert "...\n" not in formatted.transcript
     assert len(formatted.ref_index[1].text) > 1500
 
-    perspectives = hydrate_perspectives(
-        [
-            LlmPerspectivePick(ref=1, stance="insight", summary_zh="QoS 与缓冲验证是商用交换机主要成本。"),
-            LlmPerspectivePick(ref=999, stance="skeptical", summary_zh="编造的不存在评论"),
-        ],
-        formatted.ref_index,
-    )
-    assert len(perspectives) == 1
-    assert perspectives[0].author == "silicon_vet"
-    assert perspectives[0].comment_id == "200"
-
     hydrated = hydrate_featured_threads(
         [
-            LlmThreadNodePick(
+            LlmFeaturedThreadPick(
+                topic_zh="商用验证成本",
+                summary_zh="业内老兵指出商用交换机芯片验证复杂度高，原作者回应已在 v2 修复。",
                 ref=1,
                 zh="Broadcom 交换芯片完整深度复盘。",
                 replies=[
@@ -165,16 +155,19 @@ def test_full_comment_tree_and_hydration() -> None:
                     LlmThreadNodePick(ref=999, zh="编造评论"),
                 ],
             ),
-            LlmThreadNodePick(ref=9999, zh="不存在根评论"),
+            LlmFeaturedThreadPick(topic_zh="编造主题", summary_zh="不存在", ref=9999, zh="不存在根评论"),
         ],
         formatted.ref_index,
     )
     assert len(hydrated) == 1
     assert hydrated[0].id == "200"
     assert hydrated[0].author == "silicon_vet"
+    assert hydrated[0].topic_zh == "商用验证成本"
+    assert hydrated[0].summary_zh is not None
     assert hydrated[0].en == formatted.ref_index[1].text
     assert len(hydrated[0].replies) == 1
     assert hydrated[0].replies[0].id == "201"
+    assert hydrated[0].replies[0].topic_zh is None
 
 
 def test_hn_classification_and_extractor_degradation() -> None:

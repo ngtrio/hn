@@ -9,9 +9,9 @@ from pydantic import BaseModel
 
 from .config import CollectorConfig
 from .models import (
-    ExtractionResult, HnCandidate, HydratedCommentThread, HydratedPerspective,
-    LlmArticleOutput, LlmCommentsOutput, LlmPerspectivePick, LlmRestrictedOutput,
-    LlmThreadNodePick, RawCommentNode,
+    ExtractionResult, HnCandidate, HydratedCommentThread,
+    LlmArticleOutput, LlmCommentsOutput, LlmFeaturedThreadPick,
+    LlmRestrictedOutput, LlmThreadNodePick, RawCommentNode,
 )
 
 T = TypeVar("T", bound=BaseModel)
@@ -31,15 +31,13 @@ JSON: {{"title_zh":"","tldr_zh":"","category":"","tags":[""],"article_points_zh"
 COMMENTS_SYSTEM_PROMPT = """You are a senior Chinese technical editor analyzing a full Hacker News discussion tree for engineers. Output STRICT valid JSON only (no markdown fences).
 Rules:
 1. Write crisp, idiomatic Simplified Chinese; keep standard tech terms in English.
-2. `comment_consensus_zh`: 1-2 sentences capturing the overall community sentiment and primary axis of debate.
-3. `comment_perspectives`: 2-6 diverse, substantive viewpoints (`ref`: exact integer from `[N]`, `stance`: insight|support|skeptical|related, 1-sentence `summary_zh`).
-4. `featured_threads`: select 2-5 highest-signal discussion threads (`{ref, zh, replies:[{ref, zh}]}`) using ONLY exact integer `[N]` refs from the tree.
-   Selection criteria:
-   - Prioritize domain practitioners' first-hand experience and OP (author) replies.
-   - Prioritize substantive back-and-forth exchanges (preserve meaningful multi-level replies, not just isolated one-liners).
-   - Cover complementary angles rather than repeating the same praise; naturally respect HN's top-down ordering.
+2. `comment_consensus_zh`: 1-2 sentences capturing overall community sentiment and the primary axis of debate.
+3. `featured_threads`: select 2-5 highest-signal discussion threads (`{topic_zh, summary_zh, ref, zh, replies:[{ref, zh}]}`) using ONLY exact integer `[N]` refs from the tree.
+   - `topic_zh`: concise 2-6 Chinese character free-form theme label reflecting what this thread is actually about (e.g. "架构取舍", "一线复盘", "作者澄清", "性能质疑", "替代方案").
+   - `summary_zh`: 1 crisp Chinese sentence summarizing the core takeaway or clash of this thread.
+   - Prioritize domain practitioners' first-hand experience, OP (author) replies, and substantive multi-level exchanges covering complementary angles; naturally respect HN's top-down ordering.
    - Translate each selected comment faithfully and completely into natural Simplified Chinese.
-JSON: {"comment_consensus_zh":"","comment_perspectives":[{"ref":1,"stance":"insight","summary_zh":""}],"featured_threads":[{"ref":1,"zh":"","replies":[{"ref":2,"zh":""}]}]}"""
+JSON: {"comment_consensus_zh":"","featured_threads":[{"topic_zh":"","summary_zh":"","ref":1,"zh":"","replies":[{"ref":2,"zh":""}]}]}"""
 
 RESTRICTED_SYSTEM_PROMPT = f"""You are a senior Chinese technical editor summarizing a Hacker News submission whose original article could not be fetched (paywall/media/restricted). Output STRICT valid JSON only (no markdown fences).
 Rules:
@@ -48,10 +46,9 @@ Rules:
 3. `title_zh`: accurate Chinese title. `tldr_zh`: 1 concise sentence prefixed with "（基于 HN 讨论）".
 4. `{CATEGORY_RULE}`
 5. `tags`: 1-3 specific topic tags.
-6. `comment_consensus_zh`: 1-2 sentences on overall sentiment & key debate.
-7. `comment_perspectives`: 2-6 substantive viewpoints (`ref`: exact integer from `[N]`, `stance`: insight|support|skeptical|related, 1-sentence `summary_zh`).
-8. `featured_threads`: select 2-5 highest-signal discussion threads (`{{ref, zh, replies:[{{ref, zh}}]}}`) prioritizing practitioners, OP replies, and substantive debates; translate faithfully and completely.
-JSON: {{"title_zh":"","tldr_zh":"","category":"","tags":[""],"comment_consensus_zh":"","comment_perspectives":[{{"ref":1,"stance":"insight","summary_zh":""}}],"featured_threads":[{{"ref":1,"zh":"","replies":[{{"ref":2,"zh":""}}]}}]}}"""
+6. `comment_consensus_zh`: 1-2 sentences capturing overall sentiment and primary axis of debate.
+7. `featured_threads`: select 2-5 highest-signal discussion threads (`{{topic_zh, summary_zh, ref, zh, replies:[{{ref, zh}}]}}`) using ONLY exact integer `[N]` refs, each with a concise 2-6 char free-form `topic_zh` and 1-sentence `summary_zh`; prioritize practitioners, OP replies, and substantive debates; translate faithfully and completely.
+JSON: {{"title_zh":"","tldr_zh":"","category":"","tags":[""],"comment_consensus_zh":"","featured_threads":[{{"topic_zh":"","summary_zh":"","ref":1,"zh":"","replies":[{{"ref":2,"zh":""}}]}}]}}"""
 
 
 @dataclass
@@ -61,33 +58,25 @@ class LlmUsage:
     completion_tokens: int = 0
 
 
-def hydrate_perspectives(picks: list[LlmPerspectivePick], ref_index: dict[int, RawCommentNode]) -> list[HydratedPerspective]:
-    seen: set[int] = set()
-    out: list[HydratedPerspective] = []
-    for p in picks[:8]:
-        summary = p.summary_zh.strip()
-        real = ref_index.get(p.ref)
-        if not real or not summary or p.ref in seen:
-            continue
-        seen.add(p.ref)
-        out.append(HydratedPerspective(stance=p.stance, author=real.author, comment_id=real.id, summary_zh=summary))
-    return out
-
-
-def hydrate_featured_threads(picks: list[LlmThreadNodePick], ref_index: dict[int, RawCommentNode]) -> list[HydratedCommentThread]:
+def hydrate_featured_threads(
+    picks: list[LlmFeaturedThreadPick], ref_index: dict[int, RawCommentNode]
+) -> list[HydratedCommentThread]:
     seen: set[int] = set()
 
-    def build(pick: LlmThreadNodePick) -> HydratedCommentThread | None:
+    def build(pick: LlmThreadNodePick, *, top: bool = False) -> HydratedCommentThread | None:
         zh, real = pick.zh.strip(), ref_index.get(pick.ref)
         if not real or not zh or pick.ref in seen:
             return None
         seen.add(pick.ref)
+        topic = pick.topic_zh.strip() or None if top and isinstance(pick, LlmFeaturedThreadPick) else None
+        summary = pick.summary_zh.strip() or None if top and isinstance(pick, LlmFeaturedThreadPick) else None
         return HydratedCommentThread(
             id=real.id, author=real.author, created_at=real.created_at, zh=zh, en=real.text,
+            topic_zh=topic, summary_zh=summary,
             replies=[c for r in pick.replies[:6] if (c := build(r)) is not None],
         )
 
-    return [n for p in picks[:5] if (n := build(p)) is not None]
+    return [n for p in picks[:5] if (n := build(p, top=True)) is not None]
 
 
 class LlmSynthesizer:
@@ -121,16 +110,16 @@ class LlmSynthesizer:
 
     async def analyze_comments(
         self, c: HnCandidate, transcript: str, ref_index: dict[int, RawCommentNode], usage: LlmUsage,
-    ) -> tuple[str, list[HydratedPerspective], list[HydratedCommentThread]]:
+    ) -> tuple[str, list[HydratedCommentThread]]:
         if not transcript:
-            return "", [], []
+            return "", []
         user = f"Title: {c.title_original}\nOP: @{c.author or 'unknown'} | Score: {c.score} pts, {c.num_comments} comments\n\n=== HN COMMENTS ===\n{transcript}"
         out = await self._call_json(COMMENTS_SYSTEM_PROMPT, user, LlmCommentsOutput, usage)
-        return out.comment_consensus_zh, hydrate_perspectives(out.comment_perspectives, ref_index), hydrate_featured_threads(out.featured_threads, ref_index)
+        return out.comment_consensus_zh, hydrate_featured_threads(out.featured_threads, ref_index)
 
     async def synthesize_restricted(
         self, c: HnCandidate, ext: ExtractionResult, transcript: str, ref_index: dict[int, RawCommentNode], usage: LlmUsage,
-    ) -> tuple[LlmRestrictedOutput, list[HydratedPerspective], list[HydratedCommentThread]]:
+    ) -> tuple[LlmRestrictedOutput, list[HydratedCommentThread]]:
         user = f"Title: {c.title_original}\nType: {c.hn_type} | Domain: {c.domain or 'HN'} | OP: @{c.author or 'unknown'}\nScore: {c.score} pts, {c.num_comments} comments | reason: {ext.reason or 'restricted'}\n\n=== HN COMMENTS ===\n{transcript or '(No comments yet)'}"
         out = await self._call_json(RESTRICTED_SYSTEM_PROMPT, user, LlmRestrictedOutput, usage)
-        return out, hydrate_perspectives(out.comment_perspectives, ref_index), hydrate_featured_threads(out.featured_threads, ref_index)
+        return out, hydrate_featured_threads(out.featured_threads, ref_index)

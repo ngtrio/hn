@@ -20,7 +20,7 @@ from .triage import TriageAction, decide_action
 
 SHANGHAI_TZ = timezone(timedelta(hours=8))
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
-for _noisy in ("httpx", "httpcore", "openai"):
+for _noisy in ("httpx", "httpx2", "httpcore", "openai"):
     logging.getLogger(_noisy).setLevel(logging.WARNING)
 logger = logging.getLogger("hn_collector")
 
@@ -107,13 +107,13 @@ async def run_collector(*, dry_run: bool = False, limit: int | None = None) -> i
                             return
 
                         if ext.status == "restricted" or not ext.text:
-                            out, perspectives, threads = await synth.synthesize_restricted(
+                            out, threads = await synth.synthesize_restricted(
                                 cand, ext, formatted.transcript, formatted.ref_index, usage
                             )
                             meta = {"title_zh": out.title_zh, "tldr_zh": out.tldr_zh, "category": out.category, "tags": out.tags, "article_points_zh": []}
                             consensus = out.comment_consensus_zh
                         else:
-                            article_out, (consensus, perspectives, threads) = await asyncio.gather(
+                            article_out, (consensus, threads) = await asyncio.gather(
                                 synth.summarize_article(cand, ext.text, usage),
                                 synth.analyze_comments(cand, formatted.transcript, formatted.ref_index, usage),
                             )
@@ -124,8 +124,7 @@ async def run_collector(*, dry_run: bool = False, limit: int | None = None) -> i
                             **meta,
                             "id": cand.item_id, "source": "hn", "original_language": "en",
                             "comment_consensus_zh": consensus,
-                            "comment_perspectives": [p.model_dump() for p in perspectives],
-                            "featured_threads": [t.model_dump() for t in threads],
+                            "featured_threads": [t.model_dump(exclude_none=True) for t in threads],
                             "extraction_status": ext.status, "extraction_reason": ext.reason,
                             "last_summarized_comments": cand.num_comments,
                             "model_name": cfg.openai_model, "prompt_version": cfg.prompt_version,
@@ -144,14 +143,13 @@ async def run_collector(*, dry_run: bool = False, limit: int | None = None) -> i
                             return
                         if not synth:
                             return
-                        consensus, perspectives, threads = await synth.analyze_comments(
+                        consensus, threads = await synth.analyze_comments(
                             cand, formatted.transcript, formatted.ref_index, usage
                         )
                         refresh_comments.append({
                             "id": cand.item_id,
                             "comment_consensus_zh": consensus,
-                            "comment_perspectives": [p.model_dump() for p in perspectives],
-                            "featured_threads": [t.model_dump() for t in threads],
+                            "featured_threads": [t.model_dump(exclude_none=True) for t in threads],
                             "score": cand.score, "num_comments": cand.num_comments,
                             "last_summarized_comments": cand.num_comments,
                             "comment_refresh_count": existing.comment_refresh_count + 1,

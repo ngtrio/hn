@@ -1,12 +1,12 @@
 import { isCategoryId, type CategoryId } from './categories'
 import type {
-  CommentPerspective, CommentThread, ExtractionStatus, FeedItem, FeedListResult,
+  CommentThread, ExtractionStatus, FeedItem, FeedListResult,
   FeedQuery, HnType, IngestBatchPayload, StatsSummary, SyncRunInput, SyncRunRecord,
 } from './types'
 
 type RawItemRow = Omit<
   FeedItem,
-  'hn_type' | 'category' | 'tags' | 'article_points_zh' | 'comment_perspectives' | 'featured_threads' | 'extraction_status'
+  'hn_type' | 'category' | 'tags' | 'article_points_zh' | 'featured_threads' | 'extraction_status'
 > & {
   hn_type: string; category: string; tags_json: string; article_points_json: string
   comment_perspectives_json: string; featured_threads_json: string; extraction_status: string
@@ -17,7 +17,7 @@ const parseJson = <T,>(raw: string | null | undefined, fallback: T): T => {
 }
 
 function hydrateItem(row: RawItemRow): FeedItem {
-  const { tags_json, article_points_json, comment_perspectives_json, featured_threads_json, ...rest } = row
+  const { tags_json, article_points_json, comment_perspectives_json: _, featured_threads_json, ...rest } = row
   return {
     ...rest,
     hn_type: (row.hn_type as HnType) || 'story',
@@ -25,7 +25,6 @@ function hydrateItem(row: RawItemRow): FeedItem {
     category: isCategoryId(row.category) ? row.category : 'other',
     tags: parseJson<string[]>(tags_json, []),
     article_points_zh: parseJson<string[]>(article_points_json, []),
-    comment_perspectives: parseJson<CommentPerspective[]>(comment_perspectives_json, []),
     featured_threads: parseJson<CommentThread[]>(featured_threads_json, []),
     extraction_status: (row.extraction_status as ExtractionStatus) || 'html',
   }
@@ -88,7 +87,6 @@ export async function ingestBatch(db: D1Database, payload: IngestBatchPayload) {
   for (const item of payload.upsert_full ?? []) {
     const tags = Array.from(new Map((item.tags ?? []).map((t) => t.trim()).filter(Boolean).slice(0, 5).map((t) => [t.toLowerCase(), t])).values())
     const points = item.article_points_zh ?? []
-    const perspectives = item.comment_perspectives ?? []
     const threads = item.featured_threads ?? []
 
     stmts.push(
@@ -100,7 +98,7 @@ export async function ingestBatch(db: D1Database, payload: IngestBatchPayload) {
         item.id, item.source ?? 'hn', item.external_id, item.hn_type, item.url, item.discussion_url, item.domain, item.author,
         item.title_original, item.original_language ?? 'en', item.title_zh, item.tldr_zh,
         isCategoryId(item.category) ? item.category : 'other', JSON.stringify(tags), JSON.stringify(points),
-        item.comment_consensus_zh, JSON.stringify(perspectives), JSON.stringify(threads),
+        item.comment_consensus_zh, '[]', JSON.stringify(threads),
         item.extraction_status, item.extraction_reason, item.score, item.num_comments, item.last_summarized_comments,
         item.model_name, item.prompt_version, item.published_at, item.ingested_at, item.ingested_date, item.metrics_updated_at,
       ),
@@ -111,13 +109,12 @@ export async function ingestBatch(db: D1Database, payload: IngestBatchPayload) {
   }
 
   for (const item of payload.refresh_comments ?? []) {
-    const perspectives = item.comment_perspectives ?? []
     const threads = item.featured_threads ?? []
     stmts.push(
       db.prepare(
-        `UPDATE items SET comment_consensus_zh=?,comment_perspectives_json=?,featured_threads_json=?,score=?,num_comments=?,last_summarized_comments=?,comment_refresh_count=?,last_comment_refreshed_at=?,metrics_updated_at=?,model_name=COALESCE(?,model_name),prompt_version=COALESCE(?,prompt_version) WHERE id=?`,
+        `UPDATE items SET comment_consensus_zh=?,comment_perspectives_json='[]',featured_threads_json=?,score=?,num_comments=?,last_summarized_comments=?,comment_refresh_count=?,last_comment_refreshed_at=?,metrics_updated_at=?,model_name=COALESCE(?,model_name),prompt_version=COALESCE(?,prompt_version) WHERE id=?`,
       ).bind(
-        item.comment_consensus_zh, JSON.stringify(perspectives), JSON.stringify(threads),
+        item.comment_consensus_zh, JSON.stringify(threads),
         item.score, item.num_comments, item.last_summarized_comments, item.comment_refresh_count,
         item.last_comment_refreshed_at, item.metrics_updated_at, item.model_name ?? null, item.prompt_version ?? null, item.id,
       ),
