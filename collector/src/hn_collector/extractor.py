@@ -37,9 +37,11 @@ def _cap(text: str, max_chars: int) -> str:
     return s[:max_chars].rstrip() + "\n...[truncated]"
 
 
-def _host(url: str) -> str:
+def extract_clean_domain(url: str | None) -> str | None:
+    if not url:
+        return None
     h = (urlparse(url).hostname or "").lower().strip()
-    return h[4:] if h.startswith("www.") else h
+    return h[4:] if h.startswith("www.") else (h or None)
 
 
 async def _extract_github(client: httpx.AsyncClient, url: str, token: str | None, max_chars: int) -> ExtractionResult | None:
@@ -89,7 +91,7 @@ async def extract_article(
         cleaned = clean_html_text(story_text or "")
         return ExtractionResult(status="hn_text", text=_cap(cleaned, max_chars) if cleaned else "")
 
-    host, path = _host(url), urlparse(url).path.lower()
+    host, path = extract_clean_domain(url) or "", urlparse(url).path.lower()
     if host in MEDIA_DOMAINS or any(host.endswith("." + d) for d in MEDIA_DOMAINS) or path.endswith(MEDIA_EXTS):
         return ExtractionResult(status="restricted", reason="media_only")
 

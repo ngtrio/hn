@@ -4,23 +4,21 @@ import asyncio
 import logging
 import time
 from datetime import datetime, timezone
-from urllib.parse import urlparse
 
 import httpx
 
 from .config import CollectorConfig
+from .extractor import clean_html_text, extract_clean_domain
 from .models import HnCandidate, HnType, RawCommentNode
 
 logger = logging.getLogger(__name__)
 ALGOLIA_SEARCH = "https://hn.algolia.com/api/v1/search_by_date"
 ALGOLIA_ITEM = "https://hn.algolia.com/api/v1/items/{}"
+SKIP_TEXTS = {"[deleted]", "[dead]", "[flagged]"}
 
 
-def extract_clean_domain(url: str | None) -> str | None:
-    if not url:
-        return None
-    host = (urlparse(url).hostname or "").lower().strip()
-    return host[4:] if host.startswith("www.") else (host or None)
+def _str(d: dict, key: str) -> str | None:
+    return (d.get(key) or "").strip() or None
 
 
 def classify_hn_type(tags: list[str], title: str) -> HnType | None:
@@ -69,7 +67,7 @@ async def discover_candidates(client: httpx.AsyncClient, cfg: CollectorConfig) -
             hn_type = classify_hn_type(hit.get("_tags") or [], title) if oid and title else None
             if not hn_type:
                 continue
-            url = (hit.get("url") or "").strip() or None
+            url = _str(hit, "url")
             cand = HnCandidate(
                 external_id=oid,
                 hn_type=hn_type,
@@ -77,11 +75,11 @@ async def discover_candidates(client: httpx.AsyncClient, cfg: CollectorConfig) -
                 url=url,
                 discussion_url=f"https://news.ycombinator.com/item?id={oid}",
                 domain=extract_clean_domain(url),
-                author=(hit.get("author") or "").strip() or None,
+                author=_str(hit, "author"),
                 score=int(hit.get("points") or 0),
                 num_comments=int(hit.get("num_comments") or 0),
                 published_at=hit.get("created_at") or _iso(hit.get("created_at_i")),
-                story_text=(hit.get("story_text") or "").strip() or None,
+                story_text=_str(hit, "story_text"),
             )
             if oid not in dedup or cand.score > dedup[oid].score:
                 dedup[oid] = cand
@@ -90,7 +88,7 @@ async def discover_candidates(client: httpx.AsyncClient, cfg: CollectorConfig) -
 
 
 def _parse_comment(raw: dict) -> RawCommentNode | None:
-    cid, author, text = str(raw.get("id") or "").strip(), (raw.get("author") or "").strip(), (raw.get("text") or "").strip()
+    cid, author, text = str(raw.get("id") or "").strip(), _str(raw, "author"), _str(raw, "text")
     if not (cid and author and text):
         return None
     children = [n for ch in (raw.get("children") or []) if (n := _parse_comment(ch)) is not None]
@@ -101,4 +99,31 @@ async def fetch_comment_tree(client: httpx.AsyncClient, external_id: str) -> tup
     r = await client.get(ALGOLIA_ITEM.format(external_id), timeout=15.0)
     r.raise_for_status()
     d = r.json() or {}
-    return (d.get("text") or "").strip() or None, [n for c in (d.get("children") or []) if (n := _parse_comment(c)) is not None]
+    return _str(d, "text"), [n for c in (d.get("children") or []) if (n := _parse_comment(c)) is not None]
+
+
+def format_comment_tree(raw_roots: list[RawCommentNode], max_chars: int = 0) -> tuple[str, dict[int, RawCommentNode]]:
+    """Clean HTML and number the full HN comment tree in native HN order without truncating individual comments."""
+    lines: list[str] = []
+    ref_index: dict[int, RawCommentNode] = {}
+    total = 0
+
+    def walk(node: RawCommentNode, depth: int) -> bool:
+        nonlocal total
+        text = clean_html_text(node.text)
+        if not text or text.lower() in SKIP_TEXTS:
+            return True
+        ref = len(ref_index) + 1
+        line = f"{'  ' * depth}[{ref}] (@{node.author}) {text}"
+        if max_chars > 0 and total + len(line) + 1 > max_chars and lines:
+            return False
+        lines.append(line)
+        total += len(line) + 1
+        ref_index[ref] = RawCommentNode(id=node.id, author=node.author, created_at=node.created_at, text=text)
+        return all(walk(child, depth + 1) for child in node.children)
+
+    for root in raw_roots:
+        if not walk(root, 0):
+            break
+
+    return "\n".join(lines), ref_index

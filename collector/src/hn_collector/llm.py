@@ -16,41 +16,41 @@ from .models import (
 
 T = TypeVar("T", bound=BaseModel)
 
-CATEGORY_RULE = "category (EXACTLY ONE): ai | programming | systems | opensource | web | data | security | hardware | business | science | culture | other."
+_HEAD = "You are a senior Chinese technical editor"
+_JSON_ONLY = "Output STRICT valid JSON only (no markdown fences)."
+_STYLE = "Write crisp, idiomatic Simplified Chinese; keep standard tech terms (SQLite, ASIC, Rust, LLM, etc.) in English."
+_CATEGORY_RULE = "category (EXACTLY ONE): ai | programming | systems | opensource | web | data | security | hardware | business | science | culture | other."
+_STANCE_RULE = "stance (EXACTLY ONE): insight (practitioner experience, deep breakdown, OP clarification) | skeptical (critique/pushback) | debate (active clash of opposing views inside the thread) | support (endorsement) | related (history, alternatives, tangent)."
+_COMMENTS_RULES = f"""- `comment_consensus_zh`: 1-2 sentences capturing overall community sentiment and the primary axis of debate.
+- `featured_threads`: select 2-5 highest-signal discussion threads (`{{stance, summary_zh, ref, zh, replies:[{{ref, zh}}]}}`) using ONLY exact integer `[N]` refs from the tree.
+  - `{_STANCE_RULE}`
+  - `summary_zh`: 1 crisp Chinese sentence summarizing the core takeaway or clash of this thread.
+  - Prioritize domain practitioners' first-hand experience, OP (author) replies, and substantive multi-level exchanges covering complementary angles; naturally respect HN's top-down ordering.
+  - Translate each selected comment faithfully and completely into natural Simplified Chinese."""
+_THREADS_SCHEMA = '"comment_consensus_zh":"","featured_threads":[{"stance":"insight","summary_zh":"","ref":1,"zh":"","replies":[{"ref":2,"zh":""}]}]'
 
-ARTICLE_SYSTEM_PROMPT = f"""You are a senior Chinese technical editor summarizing a Hacker News article for engineers. Output STRICT valid JSON only (no markdown fences).
+ARTICLE_SYSTEM_PROMPT = f"""{_HEAD} summarizing a Hacker News article for engineers. {_JSON_ONLY}
 Rules:
-1. Write crisp, idiomatic Simplified Chinese; keep standard tech terms (SQLite, ASIC, Rust, LLM, etc.) in English.
-2. `title_zh`: accurate, punchy Chinese title.
-3. `tldr_zh`: 1 concise Chinese sentence capturing the core takeaway.
-4. `{CATEGORY_RULE}`
-5. `tags`: 1-3 specific topic tags.
-6. `article_points_zh`: 2-8 concrete, high-signal technical takeaways proportional to article length and depth. Ground strictly in the provided article text; never fabricate facts.
+- {_STYLE}
+- `title_zh`: accurate, punchy Chinese title. `tldr_zh`: 1 concise Chinese sentence capturing the core takeaway.
+- `{_CATEGORY_RULE}` `tags`: 1-3 specific topic tags.
+- `article_points_zh`: 2-8 concrete, high-signal technical takeaways proportional to article length and depth. Ground strictly in the provided article text; never fabricate facts.
 JSON: {{"title_zh":"","tldr_zh":"","category":"","tags":[""],"article_points_zh":[""]}}"""
 
-STANCE_RULE = "stance (EXACTLY ONE): insight (practitioner experience, deep breakdown, OP clarification) | skeptical (critique/pushback) | debate (active clash of opposing views inside the thread) | support (endorsement) | related (history, alternatives, tangent)."
-
-COMMENTS_SYSTEM_PROMPT = f"""You are a senior Chinese technical editor analyzing a full Hacker News discussion tree for engineers. Output STRICT valid JSON only (no markdown fences).
+COMMENTS_SYSTEM_PROMPT = f"""{_HEAD} analyzing a full Hacker News discussion tree for engineers. {_JSON_ONLY}
 Rules:
-1. Write crisp, idiomatic Simplified Chinese; keep standard tech terms in English.
-2. `comment_consensus_zh`: 1-2 sentences capturing overall community sentiment and the primary axis of debate.
-3. `featured_threads`: select 2-5 highest-signal discussion threads (`{{stance, summary_zh, ref, zh, replies:[{{ref, zh}}]}}`) using ONLY exact integer `[N]` refs from the tree.
-   - `{STANCE_RULE}`
-   - `summary_zh`: 1 crisp Chinese sentence summarizing the core takeaway or clash of this thread.
-   - Prioritize domain practitioners' first-hand experience, OP (author) replies, and substantive multi-level exchanges covering complementary angles; naturally respect HN's top-down ordering.
-   - Translate each selected comment faithfully and completely into natural Simplified Chinese.
-JSON: {{"comment_consensus_zh":"","featured_threads":[{{"stance":"insight","summary_zh":"","ref":1,"zh":"","replies":[{{"ref":2,"zh":""}}]}}]}}"""
+- {_STYLE}
+{_COMMENTS_RULES}
+JSON: {{{_THREADS_SCHEMA}}}"""
 
-RESTRICTED_SYSTEM_PROMPT = f"""You are a senior Chinese technical editor summarizing a Hacker News submission whose original article could not be fetched (paywall/media/restricted). Output STRICT valid JSON only (no markdown fences).
+RESTRICTED_SYSTEM_PROMPT = f"""{_HEAD} summarizing a Hacker News submission whose original article could not be fetched (paywall/media/restricted). {_JSON_ONLY}
 Rules:
-1. Write crisp, idiomatic Simplified Chinese; keep standard tech terms in English.
-2. NEVER invent or guess original article content. Base everything strictly on the submission title and HN comments.
-3. `title_zh`: accurate Chinese title. `tldr_zh`: 1 concise sentence prefixed with "（基于 HN 讨论）".
-4. `{CATEGORY_RULE}`
-5. `tags`: 1-3 specific topic tags.
-6. `comment_consensus_zh`: 1-2 sentences capturing overall sentiment and primary axis of debate.
-7. `featured_threads`: select 2-5 highest-signal discussion threads (`{{stance, summary_zh, ref, zh, replies:[{{ref, zh}}]}}`) using ONLY exact integer `[N]` refs; `{STANCE_RULE}`; 1-sentence `summary_zh`; prioritize practitioners, OP replies, and substantive debates; translate faithfully and completely.
-JSON: {{"title_zh":"","tldr_zh":"","category":"","tags":[""],"comment_consensus_zh":"","featured_threads":[{{"stance":"insight","summary_zh":"","ref":1,"zh":"","replies":[{{"ref":2,"zh":""}}]}}]}}"""
+- {_STYLE}
+- NEVER invent or guess original article content. Base everything strictly on the submission title and HN comments.
+- `title_zh`: accurate Chinese title. `tldr_zh`: 1 concise sentence prefixed with "（基于 HN 讨论）".
+- `{_CATEGORY_RULE}` `tags`: 1-3 specific topic tags.
+{_COMMENTS_RULES}
+JSON: {{"title_zh":"","tldr_zh":"","category":"","tags":[""],{_THREADS_SCHEMA}}}"""
 
 
 @dataclass
@@ -94,17 +94,14 @@ class LlmSynthesizer:
             kw["reasoning_effort"] = self.config.openai_reasoning_effort
         return kw
 
-    async def _complete_once(self, messages: list[dict[str, str]], usage: LlmUsage) -> str:
-        resp = await self.client.chat.completions.create(**self._build_kwargs(messages))
+    async def _call_json(self, system: str, user: str, schema: type[T], usage: LlmUsage) -> T:
+        msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        resp = await self.client.chat.completions.create(**self._build_kwargs(msgs))
         usage.calls += 1
         if resp.usage:
             usage.prompt_tokens += int(resp.usage.prompt_tokens or 0)
             usage.completion_tokens += int(resp.usage.completion_tokens or 0)
-        return resp.choices[0].message.content or ""
-
-    async def _call_json(self, system: str, user: str, schema: type[T], usage: LlmUsage) -> T:
-        raw = await self._complete_once([{"role": "system", "content": system}, {"role": "user", "content": user}], usage)
-        return schema.model_validate(json.loads(raw))
+        return schema.model_validate(json.loads(resp.choices[0].message.content or ""))
 
     async def summarize_article(self, c: HnCandidate, article_text: str, usage: LlmUsage) -> LlmArticleOutput:
         user = f"Title: {c.title_original}\nType: {c.hn_type} | Domain: {c.domain or 'HN'} | Author: {c.author or 'unknown'}\n\n=== ARTICLE ===\n{article_text}"

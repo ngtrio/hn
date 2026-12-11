@@ -7,15 +7,15 @@ from types import SimpleNamespace
 import httpx
 
 from hn_collector import main as collector_main
-from hn_collector.comments import format_comment_tree
 from hn_collector.config import CollectorConfig
 from hn_collector.extractor import clean_html_text, extract_article
-from hn_collector.hn_client import classify_hn_type, extract_clean_domain
+from hn_collector.hn_client import classify_hn_type, extract_clean_domain, format_comment_tree
 from hn_collector.llm import (
     LlmSynthesizer,
     LlmUsage,
     hydrate_featured_threads,
 )
+from hn_collector.main import decide_action
 from hn_collector.models import (
     ExistingItemState,
     ExtractionResult,
@@ -24,7 +24,6 @@ from hn_collector.models import (
     LlmThreadNodePick,
     RawCommentNode,
 )
-from hn_collector.triage import TriageAction, decide_action
 
 
 def _make_candidate(**overrides) -> HnCandidate:
@@ -73,7 +72,7 @@ def test_triage_simple_incremental_rule() -> None:
     cand = _make_candidate(num_comments=30)
 
     # 1. Never seen -> NEW
-    assert decide_action(cand, None, now) == TriageAction.NEW
+    assert decide_action(cand, None, now) == "NEW"
 
     # 2. Delta < 30 -> METRICS_ONLY
     existing = ExistingItemState(
@@ -86,10 +85,10 @@ def test_triage_simple_incremental_rule() -> None:
         last_comment_refreshed_at=None,
         extraction_status="html",
     )
-    assert decide_action(_make_candidate(num_comments=50), existing, now) == TriageAction.METRICS_ONLY
+    assert decide_action(_make_candidate(num_comments=50), existing, now) == "METRICS_ONLY"
 
     # 3. Delta >= 30 AND elapsed >= 2h -> REFRESH_COMMENTS
-    assert decide_action(_make_candidate(num_comments=55), existing, now) == TriageAction.REFRESH_COMMENTS
+    assert decide_action(_make_candidate(num_comments=55), existing, now) == "REFRESH_COMMENTS"
 
     # 4. Delta >= 30 BUT refreshed < 2h ago -> METRICS_ONLY (cooldown)
     recently_refreshed = existing.model_copy(
@@ -99,13 +98,13 @@ def test_triage_simple_incremental_rule() -> None:
             "last_comment_refreshed_at": (now - timedelta(minutes=45)).isoformat(),
         }
     )
-    assert decide_action(_make_candidate(num_comments=120), recently_refreshed, now) == TriageAction.METRICS_ONLY
+    assert decide_action(_make_candidate(num_comments=120), recently_refreshed, now) == "METRICS_ONLY"
 
     # 5. No hard 2-refresh cap: once cooldown passes and +30 new comments arrive, refreshes again
     cooled_down = recently_refreshed.model_copy(
         update={"last_comment_refreshed_at": (now - timedelta(hours=3)).isoformat()}
     )
-    assert decide_action(_make_candidate(num_comments=120), cooled_down, now) == TriageAction.REFRESH_COMMENTS
+    assert decide_action(_make_candidate(num_comments=120), cooled_down, now) == "REFRESH_COMMENTS"
 
 
 def test_full_comment_tree_and_hydration() -> None:
@@ -133,15 +132,15 @@ def test_full_comment_tree_and_hydration() -> None:
         ),
     ]
 
-    formatted = format_comment_tree(roots)
-    assert formatted.total_count == 2
-    assert formatted.ref_index[1].id == "200"
-    assert formatted.ref_index[2].id == "201"
-    assert "[1] (@silicon_vet)" in formatted.transcript
-    assert "  [2] (@TanZeng) OP here, fixed in v2!" in formatted.transcript
-    assert "<p>" not in formatted.transcript
-    assert "...\n" not in formatted.transcript
-    assert len(formatted.ref_index[1].text) > 1500
+    transcript, ref_index = format_comment_tree(roots)
+    assert len(ref_index) == 2
+    assert ref_index[1].id == "200"
+    assert ref_index[2].id == "201"
+    assert "[1] (@silicon_vet)" in transcript
+    assert "  [2] (@TanZeng) OP here, fixed in v2!" in transcript
+    assert "<p>" not in transcript
+    assert "...\n" not in transcript
+    assert len(ref_index[1].text) > 1500
 
     hydrated = hydrate_featured_threads(
         [
@@ -157,14 +156,14 @@ def test_full_comment_tree_and_hydration() -> None:
             ),
             LlmFeaturedThreadPick(stance="skeptical", summary_zh="不存在", ref=9999, zh="不存在根评论"),
         ],
-        formatted.ref_index,
+        ref_index,
     )
     assert len(hydrated) == 1
     assert hydrated[0].id == "200"
     assert hydrated[0].author == "silicon_vet"
     assert hydrated[0].stance == "debate"
     assert hydrated[0].summary_zh is not None
-    assert hydrated[0].en == formatted.ref_index[1].text
+    assert hydrated[0].en == ref_index[1].text
     assert len(hydrated[0].replies) == 1
     assert hydrated[0].replies[0].id == "201"
     assert hydrated[0].replies[0].stance is None

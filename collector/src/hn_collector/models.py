@@ -56,11 +56,14 @@ class LlmFeaturedThreadPick(LlmThreadNodePick):
     summary_zh: str = ""
 
 
-class LlmArticleOutput(BaseModel):
+class _LlmItemMeta(BaseModel):
     title_zh: str = Field(min_length=1)
     tldr_zh: str = Field(min_length=1)
     category: CategoryId = "other"
     tags: list[str] = Field(default_factory=list, max_length=5)
+
+
+class LlmArticleOutput(_LlmItemMeta):
     article_points_zh: list[str] = Field(default_factory=list, max_length=10)
 
 
@@ -69,11 +72,8 @@ class LlmCommentsOutput(BaseModel):
     featured_threads: list[LlmFeaturedThreadPick] = Field(default_factory=list, max_length=6)
 
 
-class LlmRestrictedOutput(LlmCommentsOutput):
-    title_zh: str = Field(min_length=1)
-    tldr_zh: str = Field(min_length=1)
-    category: CategoryId = "other"
-    tags: list[str] = Field(default_factory=list, max_length=5)
+class LlmRestrictedOutput(_LlmItemMeta, LlmCommentsOutput):
+    pass
 
 
 class HydratedCommentThread(BaseModel):
