@@ -123,9 +123,9 @@ export function DeepSheet({
                 {item.hn_type === 'show_hn' ? 'Show HN' : item.hn_type === 'ask_hn' ? 'Ask HN' : 'Poll'}
               </span>
             )}
-            <span className={`tag-inline ${item.extraction_status === 'restricted' ? 'warn' : ''}`}>
-              {item.extraction_status.toUpperCase()}
-            </span>
+            {item.extraction_status === 'pdf' && <span className="tag-inline">PDF</span>}
+            {item.extraction_status === 'github' && <span className="tag-inline">GitHub</span>}
+            {item.extraction_status === 'restricted' && <span className="tag-inline warn">仅评论</span>}
             {item.comment_refresh_count > 0 && <span className="tag-inline">评论已更新</span>}
             {item.author && <span>@{item.author}</span>}
           </div>
@@ -171,8 +171,9 @@ export function DeepSheet({
         </div>
         {item.extraction_status === 'restricted' || !item.article_points_zh.length ? (
           <div className="warn-inline">
-            <strong>诚实降级 · 未抓取正文</strong><br />
-            链接为{item.extraction_reason === 'media_only' ? '视频/多媒体内容' : '付费墙或访问限制页面'}，禁用模型脑补，请直接阅读下方真实 HN 社区讨论。
+            {item.extraction_reason === 'media_only'
+              ? '原链接为视频或多媒体内容，暂无文字摘要，可参考下方 HN 讨论。'
+              : '原网页暂无法直接读取（可能设有付费墙或访问限制），可参考下方 HN 讨论或点击「阅读原文」查看。'}
           </div>
         ) : (
           <ol className="pts-ol">

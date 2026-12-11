@@ -14,7 +14,7 @@ function renderHtml(item: FeedItem, base: string): string {
   if (item.article_points_zh.length) {
     out.push(`<h3>原文核心要点</h3><ul>${item.article_points_zh.map((p) => `<li>${escXml(p)}</li>`).join('')}</ul>`)
   } else if (item.extraction_status === 'restricted') {
-    out.push('<p><em>原文受限未抓取正文，以下内容基于 HN 社区讨论提炼。</em></p>')
+    out.push('<p><em>原网页暂无法读取正文，以下内容整理自 HN 讨论。</em></p>')
   }
   if (item.comment_consensus_zh) out.push(`<h3>HN 社区讨论</h3><p>${escXml(item.comment_consensus_zh)}</p>`)
   const topicThreads = item.featured_threads.filter((t) => t.topic_zh || t.summary_zh)
