@@ -9,7 +9,7 @@ type RawItemRow = Omit<
   'hn_type' | 'category' | 'tags' | 'article_points_zh' | 'featured_threads' | 'extraction_status'
 > & {
   hn_type: string; category: string; tags_json: string; article_points_json: string
-  comment_perspectives_json: string; featured_threads_json: string; extraction_status: string
+  featured_threads_json: string; extraction_status: string
 }
 
 const parseJson = <T,>(raw: string | null | undefined, fallback: T): T => {
@@ -17,7 +17,7 @@ const parseJson = <T,>(raw: string | null | undefined, fallback: T): T => {
 }
 
 function hydrateItem(row: RawItemRow): FeedItem {
-  const { tags_json, article_points_json, comment_perspectives_json: _, featured_threads_json, ...rest } = row
+  const { tags_json, article_points_json, featured_threads_json, ...rest } = row
   return {
     ...rest,
     hn_type: (row.hn_type as HnType) || 'story',
@@ -91,14 +91,14 @@ export async function ingestBatch(db: D1Database, payload: IngestBatchPayload) {
 
     stmts.push(
       db.prepare(
-        `INSERT INTO items (id,source,external_id,hn_type,url,discussion_url,domain,author,title_original,original_language,title_zh,tldr_zh,category,tags_json,article_points_json,comment_consensus_zh,comment_perspectives_json,featured_threads_json,extraction_status,extraction_reason,score,num_comments,last_summarized_comments,comment_refresh_count,model_name,prompt_version,published_at,ingested_at,ingested_date,metrics_updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?)
-         ON CONFLICT(id) DO UPDATE SET hn_type=excluded.hn_type,url=excluded.url,discussion_url=excluded.discussion_url,domain=excluded.domain,author=excluded.author,title_original=excluded.title_original,title_zh=excluded.title_zh,tldr_zh=excluded.tldr_zh,category=excluded.category,tags_json=excluded.tags_json,article_points_json=excluded.article_points_json,comment_consensus_zh=excluded.comment_consensus_zh,comment_perspectives_json=excluded.comment_perspectives_json,featured_threads_json=excluded.featured_threads_json,extraction_status=excluded.extraction_status,extraction_reason=excluded.extraction_reason,score=excluded.score,num_comments=excluded.num_comments,last_summarized_comments=excluded.last_summarized_comments,model_name=excluded.model_name,prompt_version=excluded.prompt_version,metrics_updated_at=excluded.metrics_updated_at`,
+        `INSERT INTO items (id,source,external_id,hn_type,url,discussion_url,domain,author,title_original,original_language,title_zh,tldr_zh,category,tags_json,article_points_json,comment_consensus_zh,featured_threads_json,extraction_status,extraction_reason,score,num_comments,last_summarized_comments,comment_refresh_count,model_name,prompt_version,published_at,ingested_at,ingested_date,metrics_updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?)
+         ON CONFLICT(id) DO UPDATE SET hn_type=excluded.hn_type,url=excluded.url,discussion_url=excluded.discussion_url,domain=excluded.domain,author=excluded.author,title_original=excluded.title_original,title_zh=excluded.title_zh,tldr_zh=excluded.tldr_zh,category=excluded.category,tags_json=excluded.tags_json,article_points_json=excluded.article_points_json,comment_consensus_zh=excluded.comment_consensus_zh,featured_threads_json=excluded.featured_threads_json,extraction_status=excluded.extraction_status,extraction_reason=excluded.extraction_reason,score=excluded.score,num_comments=excluded.num_comments,last_summarized_comments=excluded.last_summarized_comments,model_name=excluded.model_name,prompt_version=excluded.prompt_version,metrics_updated_at=excluded.metrics_updated_at`,
       ).bind(
         item.id, item.source ?? 'hn', item.external_id, item.hn_type, item.url, item.discussion_url, item.domain, item.author,
         item.title_original, item.original_language ?? 'en', item.title_zh, item.tldr_zh,
         isCategoryId(item.category) ? item.category : 'other', JSON.stringify(tags), JSON.stringify(points),
-        item.comment_consensus_zh, '[]', JSON.stringify(threads),
+        item.comment_consensus_zh, JSON.stringify(threads),
         item.extraction_status, item.extraction_reason, item.score, item.num_comments, item.last_summarized_comments,
         item.model_name, item.prompt_version, item.published_at, item.ingested_at, item.ingested_date, item.metrics_updated_at,
       ),
@@ -112,7 +112,7 @@ export async function ingestBatch(db: D1Database, payload: IngestBatchPayload) {
     const threads = item.featured_threads ?? []
     stmts.push(
       db.prepare(
-        `UPDATE items SET comment_consensus_zh=?,comment_perspectives_json='[]',featured_threads_json=?,score=?,num_comments=?,last_summarized_comments=?,comment_refresh_count=?,last_comment_refreshed_at=?,metrics_updated_at=?,model_name=COALESCE(?,model_name),prompt_version=COALESCE(?,prompt_version) WHERE id=?`,
+        `UPDATE items SET comment_consensus_zh=?,featured_threads_json=?,score=?,num_comments=?,last_summarized_comments=?,comment_refresh_count=?,last_comment_refreshed_at=?,metrics_updated_at=?,model_name=COALESCE(?,model_name),prompt_version=COALESCE(?,prompt_version) WHERE id=?`,
       ).bind(
         item.comment_consensus_zh, JSON.stringify(threads),
         item.score, item.num_comments, item.last_summarized_comments, item.comment_refresh_count,

@@ -94,7 +94,7 @@ export function DeepSheet({
     )
   }
 
-  const pointThreads = item.featured_threads.filter((n) => n.stance || n.topic_zh || n.summary_zh)
+  const pointThreads = item.featured_threads.filter((n) => n.stance || n.summary_zh)
   const hasPoints = pointThreads.length > 0
   const allGroupsClosed = hasPoints && pointThreads.every((n) => collapsedGroups.has(n.id))
 
@@ -247,7 +247,7 @@ export function DeepSheet({
         {item.featured_threads.length > 0 ? (
           <div className="thread-groups">
             {item.featured_threads.map((n, i) => {
-              const hasPoint = Boolean(n.stance || n.topic_zh || n.summary_zh)
+              const hasPoint = Boolean(n.stance || n.summary_zh)
               const groupClosed = hasPoint && collapsedGroups.has(n.id)
               const totalInThread = countNodes(n)
               return (
@@ -261,11 +261,7 @@ export function DeepSheet({
                     >
                       <span className="pts-n">{String(i + 1).padStart(2, '0')}</span>
                       <span className="thread-point-body">
-                        {n.stance ? (
-                          <span className={`stance-pill ${n.stance}`}>{STANCE_LABELS[n.stance]}</span>
-                        ) : n.topic_zh ? (
-                          <span className="stance-pill related">{n.topic_zh}</span>
-                        ) : null}
+                        {n.stance && <span className={`stance-pill ${n.stance}`}>{STANCE_LABELS[n.stance]}</span>}
                         {n.summary_zh && <span className="thread-summary">{n.summary_zh}</span>}
                       </span>
                       <span className="thread-toggle-meta tnum">{totalInThread} 条 {groupClosed ? '▸' : '▾'}</span>
