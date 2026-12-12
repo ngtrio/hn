@@ -6,6 +6,7 @@ a { color: inherit; text-decoration: none; }
 svg { display: block; flex-shrink: 0; }
 
 :root {
+  color-scheme: light;
   --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Inter", "Segoe UI", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
@@ -13,20 +14,23 @@ svg { display: block; flex-shrink: 0; }
   --ink: #141413; --ink-2: #3d3d3a; --ink-3: #6e6e68; --ink-read: #9b9b93;
   --line: #e2e1db; --line-soft: #eeede8; --line-strong: #1c1c1a;
   --accent: #d9480f; --accent-soft: rgba(217, 72, 15, 0.085); --accent-line: rgba(217, 72, 15, 0.3);
+  --accent-btn: #d9480f; --accent-btn-ink: #ffffff;
   --contra: #b42336; --contra-soft: rgba(180, 35, 54, 0.085);
   --warn-bg: #fdf5e6; --warn-ink: #8a4b08; --warn-line: #d99b38;
   --ok-bg: rgba(21, 128, 61, 0.09); --ok-ink: #166534;
   --shadow-pop: 0 14px 34px rgba(15, 15, 14, 0.11);
 }
 [data-theme="dark"] {
-  --paper-flat: #121316; --sheet: #17181c; --sheet-sub: #17181d; --sheet-hover: #1c1e24; --sheet-active: #211915;
-  --ink: #f0f1f4; --ink-2: #c2c6d0; --ink-3: #828896; --ink-read: #535864;
-  --line: #262932; --line-soft: #1d2027; --line-strong: #d4d7e0;
-  --accent: #f76707; --accent-soft: rgba(247, 103, 7, 0.15); --accent-line: rgba(247, 103, 7, 0.38);
-  --contra: #f26d7d; --contra-soft: rgba(242, 109, 125, 0.14);
-  --warn-bg: #241c0f; --warn-ink: #f0ba60; --warn-line: #946620;
-  --ok-bg: rgba(34, 197, 94, 0.14); --ok-ink: #4ade80;
-  --shadow-pop: 0 18px 42px rgba(0, 0, 0, 0.54);
+  color-scheme: dark;
+  --paper-flat: #171614; --sheet: #211f1c; --sheet-sub: #24221e; --sheet-hover: #272420; --sheet-active: #29201a;
+  --ink: #e9e4db; --ink-2: #beb7ab; --ink-3: #8d867b; --ink-read: #6e685f;
+  --line: #2d2a26; --line-soft: #22201d; --line-strong: #4b453e;
+  --accent: #de6e38; --accent-soft: rgba(222, 110, 56, 0.14); --accent-line: rgba(222, 110, 56, 0.34);
+  --accent-btn: #bc4b1b; --accent-btn-ink: #fcf8f4;
+  --contra: #dc7078; --contra-soft: rgba(220, 112, 120, 0.14);
+  --warn-bg: #2a2216; --warn-ink: #e0b468; --warn-line: #8b692e;
+  --ok-bg: rgba(126, 194, 139, 0.13); --ok-ink: #7ec28b;
+  --shadow-pop: 0 18px 42px rgba(0, 0, 0, 0.56);
 }
 
 body { background: var(--paper-flat); color: var(--ink); font-family: var(--font-sans); }
@@ -149,7 +153,7 @@ time.tip { cursor: default; }
 .sheet-actions { margin-top: 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .sheet-metrics { display: flex; gap: 12px; font-size: 12px; color: var(--ink-3); align-items: center; flex-wrap: wrap; }
 
-.act-primary { display: inline-flex; align-items: center; gap: 5px; padding: 4px 11px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 600; }
+.act-primary { display: inline-flex; align-items: center; gap: 5px; padding: 4px 11px; background: var(--accent-btn); color: var(--accent-btn-ink); font-size: 12px; font-weight: 600; }
 .act-primary:hover { opacity: 0.9; }
 .act-btn { display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border: 1px solid var(--line); background: var(--sheet-sub); color: var(--ink-2); font-size: 12px; font-weight: 500; }
 .act-btn:hover { border-color: var(--ink-3); color: var(--ink); }
