@@ -98,22 +98,20 @@ export function SubpageMasthead({
 export function Masthead({
   hnType,
   theme,
-  typeCounts,
   onSelectType,
   onToggleTheme,
   onResetAll,
 }: {
   hnType: 'all' | 'show_hn' | 'ask_hn'
   theme: 'light' | 'dark'
-  typeCounts: { all: number; show_hn: number; ask_hn: number }
   onSelectType: (type: 'all' | 'show_hn' | 'ask_hn') => void
   onToggleTheme: () => void
   onResetAll: () => void
 }) {
-  const channels: Array<{ val: 'all' | 'show_hn' | 'ask_hn'; label: string; suffix?: string; count: number }> = [
-    { val: 'all', label: '全部', count: typeCounts.all },
-    { val: 'show_hn', label: 'Show', suffix: ' HN', count: typeCounts.show_hn },
-    { val: 'ask_hn', label: 'Ask', suffix: ' HN', count: typeCounts.ask_hn },
+  const channels: Array<{ val: 'all' | 'show_hn' | 'ask_hn'; label: string; suffix?: string }> = [
+    { val: 'all', label: '全部' },
+    { val: 'show_hn', label: 'Show', suffix: ' HN' },
+    { val: 'ask_hn', label: 'Ask', suffix: ' HN' },
   ]
 
   return (
@@ -132,7 +130,6 @@ export function Masthead({
             {channels.map((ch) => (
               <button key={ch.val} type="button" className={`mast-tab ${hnType === ch.val ? 'active' : ''}`} onClick={() => onSelectType(ch.val)}>
                 <span>{ch.label}{ch.suffix && <span className="hide-xs">{ch.suffix}</span>}</span>
-                <span className="mast-tab-cnt hide-sm">{ch.count}</span>
               </button>
             ))}
           </nav>

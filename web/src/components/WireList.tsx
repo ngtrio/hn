@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CATEGORIES, getCategoryShortLabel, type CategoryId } from '~/lib/categories'
+import { CATEGORIES, getCategoryShortLabel } from '~/lib/categories'
 import { useDismiss, type ReaderPrefs } from '~/lib/local-state'
 import { formatDateGroupLabel } from '~/lib/time'
 import type { FeedItem, SortMode } from '~/lib/types'
@@ -15,18 +15,20 @@ interface WireListProps {
   scrollSignal: { id: string; seq: number } | null
   filter: { cat?: string; tag?: string; sort?: SortMode }
   prefs: Pick<ReaderPrefs, 'hideRead' | 'wireDensity'>
-  categoryCounts: Array<{ category: CategoryId; count: number }>
-  totalCount: number
   readIds: Set<string>
+  hasMore: boolean
+  loadingMore: boolean
+  loadMoreError: boolean
   onSelect: (item: FeedItem) => void
   onFilter: (patch: { cat?: string; tag?: string; sort?: SortMode; post?: string }) => void
   onUpdatePrefs: (patch: Partial<ReaderPrefs>) => void
+  onLoadMore: () => void
   onResetFilters: () => void
 }
 
 export function WireList({
-  items, selectedId, scrollSignal, filter, prefs, categoryCounts, totalCount, readIds,
-  onSelect, onFilter, onUpdatePrefs, onResetFilters,
+  items, selectedId, scrollSignal, filter, prefs, readIds, hasMore, loadingMore, loadMoreError,
+  onSelect, onFilter, onUpdatePrefs, onLoadMore, onResetFilters,
 }: WireListProps) {
   const listRef = useRef<HTMLElement>(null)
   const barRef = useRef<HTMLDivElement>(null)
@@ -44,14 +46,12 @@ export function WireList({
 
   const category = filter.cat ?? 'all'
   const sort = filter.sort ?? 'latest'
-  const countMap = new Map(categoryCounts.map((c) => [c.category, c.count]))
-  const sortedCats = [...CATEGORIES].sort((a, b) => (countMap.get(b.id) ?? 0) - (countMap.get(a.id) ?? 0))
 
   const nextSort = SORT_CYCLE[(SORT_CYCLE.indexOf(sort) + 1) % SORT_CYCLE.length]
   const sortTip = `切换为按${SORT_LABELS[nextSort]}`
   const densityTip = prefs.wireDensity === 'rich' ? '切换为紧凑标题' : '切换为含摘要'
   const activeIdx = selectedId ? items.findIndex((i) => i.id === selectedId) + 1 : 0
-  const posBadge = `${String(activeIdx).padStart(2, '0')} / ${String(items.length).padStart(2, '0')}`
+  const posBadge = `${String(activeIdx).padStart(2, '0')} / ${String(items.length).padStart(2, '0')}${hasMore ? '+' : ''}`
 
   const groups: Array<{ label: string; rows: FeedItem[] }> = []
   if (items.length) {
@@ -126,11 +126,11 @@ export function WireList({
           <div className="cat-sheet">
             <div className="cat-sheet-grid">
               <button type="button" className={`pop-item ${category === 'all' ? 'active' : ''}`} onClick={() => pickCat('all')}>
-                <span>全部领域</span><span className="pop-count">{totalCount}</span>
+                <span>全部领域</span>
               </button>
-              {sortedCats.map((c) => (
+              {CATEGORIES.map((c) => (
                 <button key={c.id} type="button" className={`pop-item ${category === c.id ? 'active' : ''}`} onClick={() => pickCat(category === c.id ? 'all' : c.id)}>
-                  <span>{c.shortLabel}</span><span className="pop-count">{countMap.get(c.id) ?? 0}</span>
+                  <span>{c.shortLabel}</span>
                 </button>
               ))}
             </div>
@@ -141,42 +141,60 @@ export function WireList({
       <aside className="wire-col no-scroll" ref={listRef}>
         {!items.length ? (
           <div className="empty-state">
-            <div>暂无匹配的电讯条目</div>
-            <button type="button" className="act-btn" style={{ marginTop: '12px' }} onClick={onResetFilters}>重置筛选</button>
+            <div>{prefs.hideRead && hasMore ? '已加载的电讯条目均已读完' : '暂无匹配的电讯条目'}</div>
+            <div className="row-wrap" style={{ justifyContent: 'center', marginTop: '12px' }}>
+              {hasMore && (
+                <button type="button" className="act-btn" disabled={loadingMore} onClick={onLoadMore}>
+                  {loadingMore ? '加载中…' : loadMoreError ? '重试加载' : '加载更多'}
+                </button>
+              )}
+              <button type="button" className="act-btn" onClick={onResetFilters}>重置筛选</button>
+            </div>
           </div>
         ) : (
-          groups.map((g) => (
-            <div key={g.label}>
-              <div className="wire-date-sep"><span>{g.label}</span><span>{g.rows.length}</span></div>
-              {g.rows.map((item) => (
-                <div
-                  key={item.id}
-                  data-row-id={item.id}
-                  className={`wire-row ${selectedId === item.id ? 'selected' : ''} ${readIds.has(item.id) ? 'read' : ''}`}
-                  onClick={() => onSelect(item)}
-                >
-                  <div className="wr-head">
-                    <div className="wr-score">
-                      <span className={`wr-pts ${item.score >= 350 ? 'hot' : ''}`}>{item.score}</span>
-                      <span className="wr-cmts">{item.num_comments}c</span>
-                    </div>
-                    <div>
-                      <div className="wr-title">{item.title_zh}</div>
-                      <div className="wr-meta">
-                        <span className="wr-cat">{getCategoryShortLabel(item.category)}</span>
-                        {item.hn_type === 'show_hn' && <span className="wr-badge">SHOW</span>}
-                        {item.hn_type === 'ask_hn' && <span className="wr-badge">ASK</span>}
-                        {item.extraction_status === 'restricted' && <span className="wr-warn">仅评论</span>}
-                        <span>{item.domain || 'HN'}</span>
-                        <Time iso={item.published_at} tipAlign="right" style={{ marginLeft: 'auto' }} />
+          <>
+            {groups.map((g) => (
+              <div key={g.label}>
+                <div className="wire-date-sep"><span>{g.label}</span><span>{g.rows.length}</span></div>
+                {g.rows.map((item) => (
+                  <div
+                    key={item.id}
+                    data-row-id={item.id}
+                    className={`wire-row ${selectedId === item.id ? 'selected' : ''} ${readIds.has(item.id) ? 'read' : ''}`}
+                    onClick={() => onSelect(item)}
+                  >
+                    <div className="wr-head">
+                      <div className="wr-score">
+                        <span className={`wr-pts ${item.score >= 350 ? 'hot' : ''}`}>{item.score}</span>
+                        <span className="wr-cmts">{item.num_comments}c</span>
+                      </div>
+                      <div>
+                        <div className="wr-title">{item.title_zh}</div>
+                        <div className="wr-meta">
+                          <span className="wr-cat">{getCategoryShortLabel(item.category)}</span>
+                          {item.hn_type === 'show_hn' && <span className="wr-badge">SHOW</span>}
+                          {item.hn_type === 'ask_hn' && <span className="wr-badge">ASK</span>}
+                          {item.extraction_status === 'restricted' && <span className="wr-warn">仅评论</span>}
+                          <span>{item.domain || 'HN'}</span>
+                          <Time iso={item.published_at} tipAlign="right" style={{ marginLeft: 'auto' }} />
+                        </div>
                       </div>
                     </div>
+                    {prefs.wireDensity === 'rich' && <div className="wr-brief">{item.tldr_zh}</div>}
                   </div>
-                  {prefs.wireDensity === 'rich' && <div className="wr-brief">{item.tldr_zh}</div>}
-                </div>
-              ))}
+                ))}
+              </div>
+            ))}
+            <div className="wire-more">
+              {hasMore ? (
+                <button type="button" className="wire-more-btn" disabled={loadingMore} onClick={onLoadMore}>
+                  {loadingMore ? '正在加载更多…' : loadMoreError ? '加载失败，点击重试' : '加载更多'}
+                </button>
+              ) : (
+                <span className="wire-end tnum">已显示全部 {items.length} 条</span>
+              )}
             </div>
-          ))
+          </>
         )}
       </aside>
     </div>

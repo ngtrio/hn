@@ -1,11 +1,13 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DeepSheet } from '~/components/DeepSheet'
 import { Masthead } from '~/components/Masthead'
 import { WireList } from '~/components/WireList'
 import { useReaderState } from '~/lib/local-state'
 import { fetchFeedList } from '~/lib/server-fns'
-import type { FeedItem, SortMode } from '~/lib/types'
+import type { FeedItem, FeedListResult, SortMode } from '~/lib/types'
+
+const PAGE_SIZE = 40
 
 interface HomeSearchParams {
   type?: 'all' | 'show_hn' | 'ask_hn'
@@ -28,7 +30,7 @@ export const Route = createFileRoute('/')({
   loaderDeps: ({ search }) => ({
     type: search.type, cat: search.cat, tag: search.tag, sort: search.sort, date: search.date,
   }),
-  loader: ({ deps }) => fetchFeedList({ data: { ...deps, type: deps.type ?? 'all', sort: deps.sort ?? 'latest', limit: 120 } }),
+  loader: ({ deps }) => fetchFeedList({ data: { ...deps, type: deps.type ?? 'all', sort: deps.sort ?? 'latest', limit: PAGE_SIZE } }),
   component: HomeReader,
 })
 
@@ -41,19 +43,71 @@ function HomeReader() {
   const [mobileReading, setMobileReading] = useState(Boolean(search.post))
   const [scrollSignal, setScrollSignal] = useState<{ id: string; seq: number } | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(search.post ?? data.items[0]?.id ?? null)
+  const [pages, setPages] = useState<{ base: FeedListResult; extra: FeedItem[]; nextCursor: string | null }>(() => ({
+    base: data,
+    extra: [],
+    nextCursor: data.nextCursor,
+  }))
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [loadMoreError, setLoadMoreError] = useState(false)
+  const loadSeqRef = useRef(0)
+
+  const extraItems = pages.base === data ? pages.extra : []
+  const nextCursor = pages.base === data ? pages.nextCursor : data.nextCursor
+  const allItems = useMemo(
+    () => (extraItems.length ? [...data.items, ...extraItems] : data.items),
+    [data.items, extraItems],
+  )
+
+  useEffect(() => {
+    loadSeqRef.current += 1
+    setLoadingMore(false)
+    setLoadMoreError(false)
+  }, [data])
 
   useEffect(() => {
     if (search.post) setSelectedId(search.post)
   }, [search.post])
 
   const visibleItems = useMemo(
-    () => data.items.filter((i) => !prefs.hideRead || !readIds.has(i.id) || i.id === selectedId),
-    [data.items, prefs.hideRead, readIds, selectedId],
+    () => allItems.filter((i) => !prefs.hideRead || !readIds.has(i.id) || i.id === selectedId),
+    [allItems, prefs.hideRead, readIds, selectedId],
   )
   const activeItem = useMemo(
     () => (visibleItems.length ? visibleItems.find((i) => i.id === selectedId) ?? visibleItems[0] : null),
     [visibleItems, selectedId],
   )
+
+  const loadMore = useCallback(async () => {
+    if (!nextCursor || loadingMore) return
+    const seq = ++loadSeqRef.current
+    setLoadingMore(true)
+    setLoadMoreError(false)
+    try {
+      const res = await fetchFeedList({
+        data: {
+          type: search.type ?? 'all',
+          cat: search.cat,
+          tag: search.tag,
+          sort: search.sort ?? 'latest',
+          date: search.date,
+          cursor: nextCursor,
+          limit: PAGE_SIZE,
+        },
+      })
+      if (seq !== loadSeqRef.current) return
+      setPages((prev) => {
+        const prevExtra = prev.base === data ? prev.extra : []
+        const seen = new Set([...data.items.map((i) => i.id), ...prevExtra.map((i) => i.id)])
+        const appended = res.items.filter((i) => !seen.has(i.id))
+        return { base: data, extra: [...prevExtra, ...appended], nextCursor: res.nextCursor }
+      })
+    } catch {
+      if (seq === loadSeqRef.current) setLoadMoreError(true)
+    } finally {
+      if (seq === loadSeqRef.current) setLoadingMore(false)
+    }
+  }, [data, loadingMore, nextCursor, search.cat, search.date, search.sort, search.tag, search.type])
 
   const patchSearch = (patch: Partial<HomeSearchParams>) => navigate({ search: (prev) => ({ ...prev, ...patch }) })
 
@@ -82,6 +136,10 @@ function HomeReader() {
 
       const curIdx = activeItem ? visibleItems.findIndex((i) => i.id === activeItem.id) : 0
       if (e.key === 'j' || e.key === 'k') {
+        if (e.key === 'j' && curIdx >= visibleItems.length - 1) {
+          if (nextCursor && !loadingMore) void loadMore()
+          return
+        }
         const next = visibleItems[Math.max(0, Math.min(visibleItems.length - 1, curIdx + (e.key === 'j' ? 1 : -1)))]
         if (next) selectItem(next, true)
       } else if (e.key === 'u' && activeItem) toggleRead(activeItem)
@@ -90,14 +148,13 @@ function HomeReader() {
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [visibleItems, activeItem, selectItem, toggleRead])
+  }, [visibleItems, activeItem, selectItem, toggleRead, nextCursor, loadingMore, loadMore])
 
   return (
     <div className="shell-c2c">
       <Masthead
         hnType={search.type ?? 'all'}
         theme={prefs.theme}
-        typeCounts={data.typeCounts}
         onSelectType={(type) => patchSearch({ type: type === 'all' ? undefined : type, post: undefined })}
         onToggleTheme={toggleTheme}
         onResetAll={resetAll}
@@ -111,12 +168,14 @@ function HomeReader() {
             scrollSignal={scrollSignal}
             filter={search}
             prefs={prefs}
-            categoryCounts={data.categoryCounts}
-            totalCount={data.typeCounts.all}
             readIds={readIds}
+            hasMore={Boolean(nextCursor)}
+            loadingMore={loadingMore}
+            loadMoreError={loadMoreError}
             onSelect={(item) => selectItem(item, false)}
             onFilter={patchSearch}
             onUpdatePrefs={updatePrefs}
+            onLoadMore={() => void loadMore()}
             onResetFilters={resetAll}
           />
           <DeepSheet

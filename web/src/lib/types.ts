@@ -23,13 +23,18 @@ export interface FeedItem {
 }
 
 export interface FeedQuery {
-  type?: 'all' | 'show_hn' | 'ask_hn'; cat?: string; tag?: string; sort?: SortMode; date?: string; limit?: number
+  type?: 'all' | 'show_hn' | 'ask_hn'
+  cat?: string
+  tag?: string
+  sort?: SortMode
+  date?: string
+  cursor?: string
+  limit?: number
 }
 
 export interface FeedListResult {
   items: FeedItem[]
-  categoryCounts: Array<{ category: CategoryId; count: number }>
-  typeCounts: { all: number; show_hn: number; ask_hn: number }
+  nextCursor: string | null
 }
 
 export interface SyncRunRecord {

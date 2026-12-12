@@ -1,7 +1,7 @@
-import { isCategoryId, type CategoryId } from './categories'
+import { isCategoryId } from './categories'
 import type {
   CommentThread, ExtractionStatus, FeedItem, FeedListResult,
-  FeedQuery, HnType, IngestBatchPayload, StatsSummary, SyncRunInput, SyncRunRecord,
+  FeedQuery, HnType, IngestBatchPayload, SortMode, StatsSummary, SyncRunInput, SyncRunRecord,
 } from './types'
 
 type RawItemRow = Omit<
@@ -30,34 +30,71 @@ function hydrateItem(row: RawItemRow): FeedItem {
   }
 }
 
+interface DecodedCursor {
+  v: string | number
+  p: string
+  id: string
+}
+
+function encodeCursor(sort: SortMode, item: FeedItem): string {
+  const v = sort === 'score' ? item.score : sort === 'comments' ? item.num_comments : item.ingested_at
+  return JSON.stringify({ s: sort, v, p: item.published_at, id: item.id })
+}
+
+function decodeCursor(raw: string | undefined, sort: SortMode): DecodedCursor | null {
+  if (!raw) return null
+  try {
+    const obj = JSON.parse(raw) as Record<string, unknown>
+    if (obj.s !== sort || typeof obj.p !== 'string' || !obj.p || typeof obj.id !== 'string' || !obj.id) return null
+    if (sort === 'score' || sort === 'comments') {
+      if (typeof obj.v !== 'number' || !Number.isFinite(obj.v)) return null
+      return { v: obj.v, p: obj.p, id: obj.id }
+    }
+    if (typeof obj.v !== 'string' || !obj.v) return null
+    return { v: obj.v, p: obj.p, id: obj.id }
+  } catch {
+    return null
+  }
+}
+
 export async function listItems(db: D1Database, query: FeedQuery = {}): Promise<FeedListResult> {
+  const sort: SortMode = query.sort === 'score' || query.sort === 'comments' ? query.sort : 'latest'
+  const sortCol = sort === 'score' ? 'score' : sort === 'comments' ? 'num_comments' : 'ingested_at'
+  const tag = query.tag?.trim().toLowerCase()
+
   const where: string[] = []
   const bindings: unknown[] = []
+  let fromSql = 'FROM items i'
+  if (tag) {
+    fromSql = 'FROM item_tags t JOIN items i ON i.id = t.item_id'
+    where.push('t.tag_norm = ?')
+    bindings.push(tag)
+  }
   if (query.type === 'show_hn' || query.type === 'ask_hn') { where.push('i.hn_type = ?'); bindings.push(query.type) }
   if (query.cat && query.cat !== 'all' && isCategoryId(query.cat)) { where.push('i.category = ?'); bindings.push(query.cat) }
-  if (query.tag?.trim()) { where.push('EXISTS (SELECT 1 FROM item_tags t WHERE t.item_id = i.id AND t.tag_norm = ?)'); bindings.push(query.tag.trim().toLowerCase()) }
   if (query.date && /^\d{4}-\d{2}-\d{2}$/.test(query.date)) { where.push('i.ingested_date = ?'); bindings.push(query.date) }
 
-  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : ''
-  const orderSql = query.sort === 'score' ? 'ORDER BY i.score DESC, i.published_at DESC'
-    : query.sort === 'comments' ? 'ORDER BY i.num_comments DESC, i.published_at DESC'
-      : 'ORDER BY i.ingested_at DESC, i.published_at DESC'
-  const limit = Math.min(Math.max(query.limit ?? 80, 1), 200)
-
-  const [itemsRes, catRes, typeRes] = await db.batch([
-    db.prepare(`SELECT i.* FROM items i ${whereSql} ${orderSql} LIMIT ?`).bind(...bindings, limit),
-    db.prepare('SELECT category, COUNT(*) AS cnt FROM items GROUP BY category ORDER BY cnt DESC'),
-    db.prepare(`SELECT COUNT(*) AS all_cnt, SUM(CASE WHEN hn_type='show_hn' THEN 1 ELSE 0 END) AS show_cnt, SUM(CASE WHEN hn_type='ask_hn' THEN 1 ELSE 0 END) AS ask_cnt FROM items`),
-  ])
-
-  const meta = ((typeRes.results ?? [])[0] ?? {}) as Record<string, number | null>
-  return {
-    items: ((itemsRes.results ?? []) as unknown as RawItemRow[]).map(hydrateItem),
-    categoryCounts: ((catRes.results ?? []) as Array<{ category: string; cnt: number }>)
-      .filter((r) => isCategoryId(r.category))
-      .map((r) => ({ category: r.category as CategoryId, count: Number(r.cnt) })),
-    typeCounts: { all: Number(meta.all_cnt ?? 0), show_hn: Number(meta.show_cnt ?? 0), ask_hn: Number(meta.ask_cnt ?? 0) },
+  const cur = decodeCursor(query.cursor, sort)
+  if (cur) {
+    where.push(`(i.${sortCol}, i.published_at, i.id) < (?, ?, ?)`)
+    bindings.push(cur.v, cur.p, cur.id)
   }
+
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : ''
+  const orderSql = `ORDER BY i.${sortCol} DESC, i.published_at DESC, i.id DESC`
+  const limit = Math.min(Math.max(query.limit ?? 40, 1), 200)
+
+  const res = await db
+    .prepare(`SELECT i.* ${fromSql} ${whereSql} ${orderSql} LIMIT ?`)
+    .bind(...bindings, limit + 1)
+    .all<RawItemRow>()
+
+  const rows = res.results ?? []
+  const hasMore = rows.length > limit
+  const items = (hasMore ? rows.slice(0, limit) : rows).map(hydrateItem)
+  const nextCursor = hasMore && items.length ? encodeCursor(sort, items[items.length - 1]) : null
+
+  return { items, nextCursor }
 }
 
 export async function getItemById(db: D1Database, id: string): Promise<FeedItem | null> {
