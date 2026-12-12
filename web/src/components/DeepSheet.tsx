@@ -156,7 +156,7 @@ export function DeepSheet({
 
         <div className="sheet-actions">
           <div className="sheet-metrics tnum">
-            <strong style={{ color: 'var(--accent)', fontSize: '13px' }}>{item.score} pts</strong>
+            <strong className="sheet-pts">{item.score} pts</strong>
             <span>{item.num_comments} replies</span>
             <span>{item.domain || 'news.ycombinator.com'}</span>
           </div>
@@ -201,7 +201,7 @@ export function DeepSheet({
           </ol>
         )}
         {item.tags.length > 0 && (
-          <div className="row-wrap" style={{ marginTop: '12px' }}>
+          <div className="row-wrap sheet-tags">
             {item.tags.map((tag) =>
               onSelectTag ? (
                 <button key={tag} type="button" className={`tag-inline ${activeTag?.toLowerCase() === tag.toLowerCase() ? 'accent' : ''}`} onClick={() => onSelectTag(tag)}>
@@ -218,7 +218,7 @@ export function DeepSheet({
       <section className="band-threads">
         <div className="sec-bar">
           <span>HN 社区讨论</span>
-          <div className="row-wrap" style={{ gap: '8px', fontFamily: 'var(--font-sans)', fontWeight: 500 }}>
+          <div className="row-wrap sec-bar-actions">
             {hasPoints && (
               <button type="button" className={`nav-btn ${allGroupsClosed ? 'active' : ''}`} onClick={toggleAllGroups}>
                 {allGroupsClosed ? '展开对话' : '仅看观点'}
@@ -229,7 +229,7 @@ export function DeepSheet({
                 {showEn ? '隐藏英文' : '中英对照'}
               </button>
             )}
-            <a className="tnum" style={{ color: 'var(--accent)' }} href={item.discussion_url} target="_blank" rel="noopener noreferrer">
+            <a className="tnum accent-link" href={item.discussion_url} target="_blank" rel="noopener noreferrer">
               全部 {item.num_comments} 条 ↗
             </a>
           </div>
@@ -272,7 +272,7 @@ export function DeepSheet({
             })}
           </div>
         ) : (
-          <div className="muted" style={{ fontSize: '12.5px' }}>暂无精选讨论，点击右上角前往 HN 查看实时评论。</div>
+          <div className="muted sheet-empty">暂无精选讨论，点击右上角前往 HN 查看实时评论。</div>
         )}
       </section>
     </article>

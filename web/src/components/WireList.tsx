@@ -142,7 +142,7 @@ export function WireList({
         {!items.length ? (
           <div className="empty-state">
             <div>{prefs.hideRead && hasMore ? '已加载的电讯条目均已读完' : '暂无匹配的电讯条目'}</div>
-            <div className="row-wrap" style={{ justifyContent: 'center', marginTop: '12px' }}>
+            <div className="empty-actions">
               {hasMore && (
                 <button type="button" className="act-btn" disabled={loadingMore} onClick={onLoadMore}>
                   {loadingMore ? '加载中…' : loadMoreError ? '重试加载' : '加载更多'}
@@ -176,11 +176,11 @@ export function WireList({
                           {item.hn_type === 'ask_hn' && <span className="wr-badge">ASK</span>}
                           {item.extraction_status === 'restricted' && <span className="wr-warn">仅评论</span>}
                           <span>{item.domain || 'HN'}</span>
-                          <Time iso={item.published_at} tipAlign="right" style={{ marginLeft: 'auto' }} />
+                          <Time iso={item.published_at} tipAlign="right" />
                         </div>
+                        {prefs.wireDensity === 'rich' && <div className="wr-brief">{item.tldr_zh}</div>}
                       </div>
                     </div>
-                    {prefs.wireDensity === 'rich' && <div className="wr-brief">{item.tldr_zh}</div>}
                   </div>
                 ))}
               </div>

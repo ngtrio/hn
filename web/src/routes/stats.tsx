@@ -34,7 +34,7 @@ function StatsPage() {
       <div className="c2c-single">
         <div className="stats-head">
           <h1 className="sheet-h1">同步状态与 Token 监控</h1>
-          <div className="tnum muted" style={{ fontSize: '11.5px' }}>
+          <div className="stats-updated tnum muted">
             最近同步：{lastRun ? <Time iso={lastRun.finished_at} mode="full" /> : '暂无运行记录'}
           </div>
         </div>

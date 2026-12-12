@@ -41,7 +41,7 @@ function PostDetailPage() {
           ) : (
             <div className="empty-state">
               <div>未找到对应的 HN 条目。</div>
-              <Link to="/" className="act-btn" style={{ marginTop: '12px' }}>返回首页</Link>
+              <div className="empty-actions"><Link to="/" className="act-btn">返回首页</Link></div>
             </div>
           )}
         </div>

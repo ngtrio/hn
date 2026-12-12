@@ -1,13 +1,13 @@
-import { useSyncExternalStore, type CSSProperties } from 'react'
+import { useSyncExternalStore } from 'react'
 import { formatDateTimeTz, formatRelativeAge } from '~/lib/time'
 
 const subscribe = () => () => {}
 const useIsClient = () => useSyncExternalStore(subscribe, () => true, () => false)
 
 export function Time({
-  iso, mode = 'relative', tipAlign = 'left', className, style,
+  iso, mode = 'relative', tipAlign = 'left', className,
 }: {
-  iso?: string | null; mode?: 'relative' | 'full'; tipAlign?: 'left' | 'right'; className?: string; style?: CSSProperties
+  iso?: string | null; mode?: 'relative' | 'full'; tipAlign?: 'left' | 'right'; className?: string
 }) {
   const isClient = useIsClient()
   if (!iso) return null
@@ -16,7 +16,7 @@ export function Time({
   if (!label) return null
   const cls = [mode === 'relative' ? (tipAlign === 'right' ? 'tip' : 'tip tip-up') : '', className].filter(Boolean).join(' ')
   return (
-    <time dateTime={iso} data-tip={mode === 'relative' ? full : undefined} className={cls || undefined} style={style} suppressHydrationWarning>
+    <time dateTime={iso} data-tip={mode === 'relative' ? full : undefined} className={cls || undefined} suppressHydrationWarning>
       {label}
     </time>
   )

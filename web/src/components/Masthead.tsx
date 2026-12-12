@@ -42,16 +42,16 @@ function MastheadShell({
               <div className="nav-menu">
                 <div className="nav-menu-head">订阅源</div>
                 <a href="/feed.xml" target="_blank" rel="noopener noreferrer" className="nav-menu-item" onClick={closeRss}>
-                  <span>Atom XML</span><span className="tnum muted" style={{ fontSize: '10.5px' }}>↗</span>
+                  <span>Atom XML</span><span className="nav-menu-meta">↗</span>
                 </a>
                 <a href="/feed.json" target="_blank" rel="noopener noreferrer" className="nav-menu-item" onClick={closeRss}>
-                  <span>JSON Feed</span><span className="tnum muted" style={{ fontSize: '10.5px' }}>↗</span>
+                  <span>JSON Feed</span><span className="nav-menu-meta">↗</span>
                 </a>
                 {showStatsLink && (
                   <div className="show-sm">
                     <div className="nav-menu-div" />
                     <Link to="/stats" className="nav-menu-item" onClick={closeRss}>
-                      <span>同步状态</span><span className="tnum muted" style={{ fontSize: '10.5px' }}>/stats</span>
+                      <span>同步状态</span><span className="nav-menu-meta">/stats</span>
                     </Link>
                   </div>
                 )}
