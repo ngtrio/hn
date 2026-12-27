@@ -21,8 +21,7 @@ MEDIA_DOMAINS = {
     "open.spotify.com", "podcasts.apple.com", "soundcloud.com", "imgur.com",
 }
 MEDIA_EXTS = (".mp4", ".mov", ".webm", ".mp3", ".wav", ".png", ".jpg", ".jpeg", ".gif", ".webp")
-_TAG_RE = re.compile(r"<[^>]+>")
-_BLANKS_RE = re.compile(r"\n{3,}")
+_TAG_RE, _BLANKS_RE = re.compile(r"<[^>]+>"), re.compile(r"\n{3,}")
 
 
 def clean_html_text(raw: str) -> str:
@@ -32,9 +31,11 @@ def clean_html_text(raw: str) -> str:
 
 def _cap(text: str, max_chars: int) -> str:
     s = text.strip()
-    if max_chars <= 0 or len(s) <= max_chars:
-        return s
-    return s[:max_chars].rstrip() + "\n...[truncated]"
+    return s if max_chars <= 0 or len(s) <= max_chars else s[:max_chars].rstrip() + "\n...[truncated]"
+
+
+def _restricted(reason: str) -> ExtractionResult:
+    return ExtractionResult(status="restricted", reason=reason)
 
 
 def extract_clean_domain(url: str | None) -> str | None:
@@ -58,23 +59,22 @@ async def _extract_github(client: httpx.AsyncClient, url: str, token: str | None
         return r.json() if r.status_code == 200 else None
 
     try:
+        txt = ""
+        min_len = 80
         if len(parts) == 2:
             meta, readme = await gh_get(""), await gh_get("/readme")
-            chunks: list[str] = []
-            if meta:
-                chunks.append(f"Repository: {owner}/{repo} ({meta.get('language') or ''}, {meta.get('stargazers_count')} stars)\n{meta.get('description') or ''}")
+            chunks = [f"Repository: {owner}/{repo} ({meta.get('language') or ''}, {meta.get('stargazers_count')} stars)\n{meta.get('description') or ''}"] if meta else []
             if readme and readme.get("content"):
                 chunks.append(base64.b64decode(readme["content"]).decode("utf-8", errors="replace"))
-            combined = "\n\n".join(chunks).strip()
-            return ExtractionResult(status="github", text=_cap(combined, max_chars)) if len(combined) >= MIN_CHARS else None
-        if len(parts) >= 4 and parts[2] in {"issues", "pull"} and parts[3].isdigit():
-            d = await gh_get(f"/issues/{parts[3]}")
-            if d and len(txt := f"{d.get('title', '')}\n\n{d.get('body') or ''}".strip()) >= 80:
-                return ExtractionResult(status="github", text=_cap(txt, max_chars))
-        if len(parts) >= 5 and parts[2] == "releases" and parts[3] == "tag":
-            d = await gh_get(f"/releases/tags/{parts[4]}")
-            if d and len(txt := f"Release {d.get('name') or parts[4]}\n\n{d.get('body') or ''}".strip()) >= 80:
-                return ExtractionResult(status="github", text=_cap(txt, max_chars))
+            txt, min_len = "\n\n".join(chunks).strip(), MIN_CHARS
+        elif len(parts) >= 4 and parts[2] in {"issues", "pull"} and parts[3].isdigit():
+            if d := await gh_get(f"/issues/{parts[3]}"):
+                txt = f"{d.get('title', '')}\n\n{d.get('body') or ''}".strip()
+        elif len(parts) >= 5 and parts[2] == "releases" and parts[3] == "tag":
+            if d := await gh_get(f"/releases/tags/{parts[4]}"):
+                txt = f"Release {d.get('name') or parts[4]}\n\n{d.get('body') or ''}".strip()
+        if len(txt) >= min_len:
+            return ExtractionResult(status="github", text=_cap(txt, max_chars))
     except Exception as exc:
         logger.debug("GitHub API fallback for %s: %s", url, exc)
     return None
@@ -93,11 +93,10 @@ async def extract_article(
 
     host, path = extract_clean_domain(url) or "", urlparse(url).path.lower()
     if host in MEDIA_DOMAINS or any(host.endswith("." + d) for d in MEDIA_DOMAINS) or path.endswith(MEDIA_EXTS):
-        return ExtractionResult(status="restricted", reason="media_only")
+        return _restricted("media_only")
 
-    if host == "github.com":
-        if gh := await _extract_github(client, url, github_token, max_chars):
-            return gh
+    if host == "github.com" and (gh := await _extract_github(client, url, github_token, max_chars)):
+        return gh
 
     is_pdf = path.endswith(".pdf") or (host == "arxiv.org" and path.startswith("/pdf/"))
     limit = MAX_PDF_BYTES if is_pdf else MAX_HTML_BYTES
@@ -111,24 +110,22 @@ async def extract_article(
                     if len(buf) > limit:
                         break
     except httpx.TimeoutException:
-        return ExtractionResult(status="restricted", reason="timeout")
+        return _restricted("timeout")
     except Exception:
-        return ExtractionResult(status="restricted", reason="fetch_error")
+        return _restricted("fetch_error")
 
     if status in {401, 402, 403, 429, 451}:
-        return ExtractionResult(status="restricted", reason="paywall_or_403")
+        return _restricted("paywall_or_403")
     if status >= 400 or not buf:
-        return ExtractionResult(status="restricted", reason=f"http_{status}")
+        return _restricted(f"http_{status}")
 
     if is_pdf or "application/pdf" in ctype:
         try:
             with pymupdf.open(stream=bytes(buf), filetype="pdf") as doc:
                 text = "\n\n".join(t for page in doc if (t := page.get_text("text").strip()))
-            return ExtractionResult(status="pdf", text=_cap(text, max_chars)) if len(text) >= MIN_CHARS else ExtractionResult(status="restricted", reason="pdf_empty")
+            return ExtractionResult(status="pdf", text=_cap(text, max_chars)) if len(text) >= MIN_CHARS else _restricted("pdf_empty")
         except Exception:
-            return ExtractionResult(status="restricted", reason="pdf_parse_error")
+            return _restricted("pdf_parse_error")
 
     extracted = trafilatura.extract(buf.decode("utf-8", errors="replace"), url=url, include_comments=False, include_tables=True, favor_precision=True)
-    if extracted and len(extracted.strip()) >= MIN_CHARS:
-        return ExtractionResult(status="html", text=_cap(extracted, max_chars))
-    return ExtractionResult(status="restricted", reason="paywall_or_403")
+    return ExtractionResult(status="html", text=_cap(extracted, max_chars)) if extracted and len(extracted.strip()) >= MIN_CHARS else _restricted("paywall_or_403")

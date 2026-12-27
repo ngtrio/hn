@@ -9,7 +9,13 @@ import httpx
 from hn_collector import main as collector_main
 from hn_collector.config import CollectorConfig
 from hn_collector.extractor import clean_html_text, extract_article
-from hn_collector.hn_client import classify_hn_type, extract_clean_domain, format_comment_tree, parse_hn_external_id
+from hn_collector.hn_client import (
+    _parse_comment,
+    classify_hn_type,
+    extract_clean_domain,
+    format_comment_tree,
+    parse_hn_external_id,
+)
 from hn_collector.llm import (
     LlmSynthesizer,
     LlmUsage,
@@ -80,10 +86,8 @@ def test_triage_simple_incremental_rule() -> None:
         score=120,
         num_comments=25,
         last_summarized_comments=25,
-        comment_refresh_count=0,
         ingested_at=(now - timedelta(hours=3)).isoformat(),
         last_comment_refreshed_at=None,
-        extraction_status="html",
     )
     assert decide_action(_make_candidate(num_comments=50), existing, now) == "METRICS_ONLY"
 
@@ -93,18 +97,35 @@ def test_triage_simple_incremental_rule() -> None:
     # 4. Delta >= 30 BUT refreshed < 2h ago -> METRICS_ONLY (cooldown)
     recently_refreshed = existing.model_copy(
         update={
-            "comment_refresh_count": 2,
             "last_summarized_comments": 55,
             "last_comment_refreshed_at": (now - timedelta(minutes=45)).isoformat(),
         }
     )
     assert decide_action(_make_candidate(num_comments=120), recently_refreshed, now) == "METRICS_ONLY"
 
-    # 5. No hard 2-refresh cap: once cooldown passes and +30 new comments arrive, refreshes again
+    # 5. Once cooldown passes and +30 new comments arrive, refreshes again
     cooled_down = recently_refreshed.model_copy(
         update={"last_comment_refreshed_at": (now - timedelta(hours=3)).isoformat()}
     )
     assert decide_action(_make_candidate(num_comments=120), cooled_down, now) == "REFRESH_COMMENTS"
+
+
+def test_parse_comment_cleans_html_once_and_preserves_generics() -> None:
+    node = _parse_comment(
+        {
+            "id": 500,
+            "author": "cpp_dev",
+            "created_at": "2026-12-10T02:00:00Z",
+            "text": "<p>Use <code>std::vector&lt;int&gt;</code> &amp; move semantics.</p>",
+            "children": [],
+        }
+    )
+    assert node is not None
+    assert node.text == "Use std::vector<int> & move semantics."
+
+    transcript, ref_index = format_comment_tree([node])
+    assert "std::vector<int>" in transcript
+    assert ref_index[1].text == "Use std::vector<int> & move semantics."
 
 
 def test_full_comment_tree_and_hydration() -> None:
@@ -120,13 +141,13 @@ def test_full_comment_tree_and_hydration() -> None:
             id="200",
             author="silicon_vet",
             created_at="2026-12-10T02:05:00Z",
-            text=f"<p>{long_text}</p>",
+            text=long_text.strip(),
             children=[
                 RawCommentNode(
                     id="201",
                     author="TanZeng",
                     created_at="2026-12-10T02:20:00Z",
-                    text="<p>OP here, fixed in v2!</p>",  # short OP reply must NOT be dropped!
+                    text="OP here, fixed in v2!",  # short OP reply must NOT be dropped!
                 )
             ],
         ),
@@ -138,7 +159,6 @@ def test_full_comment_tree_and_hydration() -> None:
     assert ref_index[2].id == "201"
     assert "[1] (@silicon_vet)" in transcript
     assert "  [2] (@TanZeng) OP here, fixed in v2!" in transcript
-    assert "<p>" not in transcript
     assert "...\n" not in transcript
     assert len(ref_index[1].text) > 1500
 
@@ -286,7 +306,7 @@ def test_translate_full_comments_preserves_hierarchy_and_deleted_parents() -> No
                     id="11",
                     author="alice",
                     created_at="2026-12-10T01:05:00Z",
-                    text="<p>Reply under deleted parent.</p>",
+                    text="Reply under deleted parent.",
                 )
             ],
         ),
@@ -294,20 +314,19 @@ def test_translate_full_comments_preserves_hierarchy_and_deleted_parents() -> No
             id="20",
             author="bob",
             created_at="2026-12-10T01:10:00Z",
-            text="<p>Root technical observation.</p>",
+            text="Root technical observation.",
             children=[
                 RawCommentNode(
                     id="21",
                     author="carol",
                     created_at="2026-12-10T01:15:00Z",
-                    text="<p>Deep follow-up on latency.</p>",
+                    text="Deep follow-up on latency.",
                 )
             ],
         ),
     ]
 
     synth = LlmSynthesizer(_make_config(concurrency=2))
-    progress_events: list[tuple[int, int]] = []
 
     async def fake_create(**kwargs):
         user_msg = kwargs["messages"][1]["content"]
@@ -322,14 +341,7 @@ def test_translate_full_comments_preserves_hierarchy_and_deleted_parents() -> No
 
     synth.client.chat.completions.create = fake_create  # type: ignore[method-assign]
     usage = LlmUsage()
-    tree, count = asyncio.run(
-        synth.translate_full_comments(
-            _make_candidate(),
-            roots,
-            usage,
-            on_progress=lambda d, t: progress_events.append((d, t)),
-        )
-    )
+    tree, count = asyncio.run(synth.translate_full_comments(_make_candidate(), roots, usage))
     assert count == 3
     assert len(tree) == 2
     assert tree[0].id == "10"
@@ -340,8 +352,6 @@ def test_translate_full_comments_preserves_hierarchy_and_deleted_parents() -> No
     assert tree[1].zh == "中文翻译 #2"
     assert tree[1].replies[0].id == "21"
     assert tree[1].replies[0].zh == "中文翻译 #3"
-    assert progress_events[0] == (0, 3)
-    assert progress_events[-1] == (3, 3)
 
 
 def test_translate_full_comments_incremental_reuse() -> None:
@@ -350,19 +360,19 @@ def test_translate_full_comments_incremental_reuse() -> None:
             id="20",
             author="bob",
             created_at="2026-12-10T01:10:00Z",
-            text="<p>Unchanged root comment.</p>",
+            text="Unchanged root comment.",
             children=[
                 RawCommentNode(
                     id="21",
                     author="carol",
                     created_at="2026-12-10T01:15:00Z",
-                    text="<p>Edited follow-up comment v2.</p>",
+                    text="Edited follow-up comment v2.",
                 ),
                 RawCommentNode(
                     id="22",
                     author="dave",
                     created_at="2026-12-10T01:20:00Z",
-                    text="<p>Brand new reply.</p>",
+                    text="Brand new reply.",
                 ),
             ],
         )
@@ -406,15 +416,8 @@ def test_translate_full_comments_incremental_reuse() -> None:
 
     synth.client.chat.completions.create = fake_create  # type: ignore[method-assign]
     usage = LlmUsage()
-    progress_events: list[tuple[int, int]] = []
     tree, count = asyncio.run(
-        synth.translate_full_comments(
-            _make_candidate(),
-            roots,
-            usage,
-            existing_threads=existing_threads,
-            on_progress=lambda d, t: progress_events.append((d, t)),
-        )
+        synth.translate_full_comments(_make_candidate(), roots, usage, existing_threads=existing_threads)
     )
     assert count == 3
     assert usage.calls == 1
@@ -424,7 +427,6 @@ def test_translate_full_comments_incremental_reuse() -> None:
     assert tree[0].zh == "已缓存的旧译文"
     assert tree[0].replies[0].zh == "更新后的译文 v2"
     assert tree[0].replies[1].zh == "新增回复译文"
-    assert progress_events == [(1, 3), (3, 3)]
 
 
 def test_single_item_full_comments_pipeline(monkeypatch) -> None:
@@ -434,13 +436,13 @@ def test_single_item_full_comments_pipeline(monkeypatch) -> None:
             id="901",
             author="dev1",
             created_at="2026-12-11T00:00:00Z",
-            text="<p>First comment</p>",
+            text="First comment",
             children=[
                 RawCommentNode(
                     id="902",
                     author="dev2",
                     created_at="2026-12-11T00:05:00Z",
-                    text="<p>Second comment</p>",
+                    text="Second comment",
                 )
             ],
         )
@@ -501,10 +503,84 @@ def test_single_item_full_comments_pipeline(monkeypatch) -> None:
     assert ingest_calls[0]["upsert_full_comments"][0]["id"] == "hn:42501234"
     assert ingest_calls[0]["upsert_full_comments"][0]["full_comments_count"] == 2
 
+    # Single-item deep-read runs should NOT pollute /stats sync_runs
+    assert not [url for url, _ in posted if url.endswith("/api/internal/runs")]
+
     job_calls = [body for url, body in posted if url.endswith("/api/internal/job")]
     assert job_calls[0]["status"] == "running"
     assert job_calls[-1]["status"] == "done"
-    assert job_calls[-1]["progress_done"] == 2
+    assert "progress_done" not in job_calls[-1]
+
+
+def test_single_item_full_comments_update_skips_featured_reanalysis(monkeypatch) -> None:
+    cand = _make_candidate(external_id="42501234", score=260, num_comments=32)
+    roots = [
+        RawCommentNode(id="901", author="dev1", created_at="2026-12-11T00:00:00Z", text="Old comment"),
+        RawCommentNode(id="902", author="dev2", created_at="2026-12-11T00:05:00Z", text="New comment"),
+    ]
+    posted: list[tuple[str, dict]] = []
+    llm_systems: list[str] = []
+
+    async def fake_single(_http, _raw_id):
+        return cand, None, roots
+
+    async def fake_get(self, url, **_kw):
+        if url.endswith("/api/internal/config"):
+            return SimpleNamespace(status_code=200, json=lambda: {"settings": {}}, raise_for_status=lambda: None)
+        if url.endswith("/api/internal/state"):
+            return SimpleNamespace(
+                status_code=200,
+                json=lambda: {
+                    "items": {
+                        "hn:42501234": {
+                            "id": "hn:42501234",
+                            "score": 210,
+                            "num_comments": 30,
+                            "last_summarized_comments": 30,
+                            "full_comments_count": 1,
+                            "ingested_at": "2026-12-10T00:00:00Z",
+                            "last_comment_refreshed_at": None,
+                        }
+                    }
+                },
+                raise_for_status=lambda: None,
+            )
+        if url.endswith("/api/internal/full-comments"):
+            return SimpleNamespace(
+                status_code=200,
+                json=lambda: {"threads": [{"id": "901", "author": "dev1", "created_at": "2026-12-11T00:00:00Z", "zh": "旧评论译文", "en": "Old comment", "replies": []}]},
+                raise_for_status=lambda: None,
+            )
+        raise AssertionError(f"Unexpected GET {url}")
+
+    async def fake_post(self, url, json=None, **_kw):
+        posted.append((url, json))
+        return SimpleNamespace(status_code=200, json=lambda: {"ok": True}, raise_for_status=lambda: None)
+
+    async def fake_create(self, **kwargs):
+        llm_systems.append(kwargs["messages"][0]["content"])
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content='{"translations":[{"ref":2,"zh":"新评论译文"}]}'))],
+            usage=SimpleNamespace(prompt_tokens=80, completion_tokens=30),
+        )
+
+    monkeypatch.setattr(collector_main.CollectorConfig, "from_env", classmethod(lambda cls: _make_config()))
+    monkeypatch.setattr(collector_main, "fetch_single_item", fake_single)
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setattr("openai.resources.chat.completions.AsyncCompletions.create", fake_create)
+
+    code = asyncio.run(collector_main.run_collector(item_id="42501234", full_comments=True, job_id=9))
+    assert code == 0
+    # Only full-comment translation ran; featured-comment reanalysis was skipped!
+    assert len(llm_systems) == 1
+    assert "translating a full Hacker News discussion thread" in llm_systems[0]
+
+    ingest_body = [body for url, body in posted if url.endswith("/api/internal/ingest")][0]
+    assert "refresh_comments" not in ingest_body
+    assert ingest_body["update_metrics"][0]["score"] == 260
+    assert ingest_body["update_metrics"][0]["num_comments"] == 32
+    assert ingest_body["upsert_full_comments"][0]["full_comments_count"] == 2
 
 
 def test_regular_sync_auto_refreshes_tracked_deep_metrics(monkeypatch) -> None:
@@ -555,3 +631,4 @@ def test_regular_sync_auto_refreshes_tracked_deep_metrics(monkeypatch) -> None:
     assert ingest_calls[0]["update_metrics"][0]["id"] == "hn:40000123"
     assert ingest_calls[0]["update_metrics"][0]["score"] == 520
     assert ingest_calls[0]["update_metrics"][0]["num_comments"] == 310
+    assert len([url for url, _ in posted if url.endswith("/api/internal/runs")]) == 1

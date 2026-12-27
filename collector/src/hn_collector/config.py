@@ -5,7 +5,15 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-PROMPT_VERSION = "v2.3"
+_REMOTE_CASTS: dict[str, Any] = {
+    "story_min_points": lambda v: int(round(float(v))),
+    "show_hn_min_points": lambda v: int(round(float(v))),
+    "ask_hn_min_points": lambda v: int(round(float(v))),
+    "lookback_hours": lambda v: int(round(float(v))),
+    "refresh_min_new_comments": lambda v: int(round(float(v))),
+    "refresh_min_interval_hours": float,
+    "max_items_per_run": lambda v: int(round(float(v))),
+}
 
 
 def load_dotenv(path: Path | None = None) -> None:
@@ -34,43 +42,31 @@ class CollectorConfig:
     openai_reasoning_effort: str | None = field(default_factory=lambda: _env("OPENAI_REASONING_EFFORT", str))
     openai_temperature: float | None = field(default_factory=lambda: _env("OPENAI_TEMPERATURE", float))
     github_token: str | None = field(default_factory=lambda: _env("GITHUB_TOKEN", str))
-    story_min_points: int = field(default_factory=lambda: _env("STORY_MIN_POINTS", int, 100))
-    show_hn_min_points: int = field(default_factory=lambda: _env("SHOW_HN_MIN_POINTS", int, 50))
-    ask_hn_min_points: int = field(default_factory=lambda: _env("ASK_HN_MIN_POINTS", int, 50))
-    lookback_hours: int = field(default_factory=lambda: _env("LOOKBACK_HOURS", int, 48))
-    refresh_min_new_comments: int = field(default_factory=lambda: _env("REFRESH_MIN_NEW_COMMENTS", int, 30))
-    refresh_min_interval_hours: float = field(default_factory=lambda: _env("REFRESH_MIN_INTERVAL_HOURS", float, 2.0))
-    max_items_per_run: int = field(default_factory=lambda: _env("MAX_ITEMS_PER_RUN", int, 20))
     concurrency: int = field(default_factory=lambda: max(1, _env("CONCURRENCY", int, 4)))
     max_context_chars: int = field(default_factory=lambda: _env("MAX_CONTEXT_CHARS", int, 0))
-    prompt_version: str = PROMPT_VERSION
+
+    # Thresholds managed via /admin (D1 collector_settings); defaults used for local --dry-run / fallback
+    story_min_points: int = 100
+    show_hn_min_points: int = 50
+    ask_hn_min_points: int = 50
+    lookback_hours: int = 48
+    refresh_min_new_comments: int = 30
+    refresh_min_interval_hours: float = 2.0
+    max_items_per_run: int = 20
 
     @classmethod
     def from_env(cls) -> CollectorConfig:
         load_dotenv()
         return cls()
 
-    def with_remote_settings(self, settings: dict[str, Any]) -> CollectorConfig:
+    def with_remote_settings(self, settings: dict[str, Any] | None) -> CollectorConfig:
         if not settings:
             return self
-        int_fields = {
-            "story_min_points": (1, 5000),
-            "show_hn_min_points": (1, 5000),
-            "ask_hn_min_points": (1, 5000),
-            "lookback_hours": (1, 720),
-            "refresh_min_new_comments": (1, 2000),
-            "max_items_per_run": (1, 100),
-        }
         patch: dict[str, Any] = {}
-        for key, (lo, hi) in int_fields.items():
-            if key in settings and settings[key] is not None:
+        for key, cast in _REMOTE_CASTS.items():
+            if (val := settings.get(key)) is not None:
                 try:
-                    patch[key] = max(lo, min(hi, int(round(float(settings[key])))))
+                    patch[key] = cast(val)
                 except (TypeError, ValueError):
                     pass
-        if "refresh_min_interval_hours" in settings and settings["refresh_min_interval_hours"] is not None:
-            try:
-                patch["refresh_min_interval_hours"] = max(0.1, min(168.0, float(settings["refresh_min_interval_hours"])))
-            except (TypeError, ValueError):
-                pass
         return replace(self, **patch) if patch else self

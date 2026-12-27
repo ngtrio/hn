@@ -1,5 +1,4 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
-import { useState } from 'react'
 import { DeepSheet } from '~/components/DeepSheet'
 import { SubpageMasthead } from '~/components/Masthead'
 import { useReaderState } from '~/lib/local-state'
@@ -22,9 +21,7 @@ export const Route = createFileRoute('/post/$id')({
 })
 
 function PostDetailPage() {
-  const loaderItem = Route.useLoaderData()
-  const [overrideItem, setOverrideItem] = useState<typeof loaderItem>(null)
-  const item = overrideItem && overrideItem.id === loaderItem?.id ? overrideItem : loaderItem
+  const item = Route.useLoaderData()
   const { prefs, updatePrefs, toggleTheme, readIds, toggleRead } = useReaderState(item?.id)
 
   return (
@@ -40,7 +37,6 @@ function PostDetailPage() {
               showEn={prefs.showEn}
               onToggleRead={toggleRead}
               onToggleShowEn={() => updatePrefs({ showEn: !prefs.showEn })}
-              onItemUpdated={setOverrideItem}
             />
           ) : (
             <div className="empty-state">

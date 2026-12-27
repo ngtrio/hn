@@ -8,37 +8,23 @@ import { fetchFeedList } from '~/lib/server-fns'
 import type { ChannelFilter, FeedItem, FeedListResult, SortMode } from '~/lib/types'
 
 const PAGE_SIZE = 40
-
 interface HomeSearchParams {
   type?: ChannelFilter
   cat?: string
   tag?: string
   sort?: SortMode
-  date?: string
   post?: string
 }
 
 export const Route = createFileRoute('/')({
-  validateSearch: (s: Record<string, unknown>): HomeSearchParams => {
-    const legacyDeep = s.deep === true || s.deep === '1' || s.deep === 'true'
-    const type: ChannelFilter | undefined =
-      s.type === 'show_hn' || s.type === 'ask_hn' || s.type === 'deep'
-        ? s.type
-        : legacyDeep
-          ? 'deep'
-          : undefined
-    return {
-      type,
-      cat: typeof s.cat === 'string' && s.cat !== 'all' ? s.cat : undefined,
-      tag: typeof s.tag === 'string' && s.tag.trim() ? s.tag.trim() : undefined,
-      sort: s.sort === 'score' || s.sort === 'comments' || s.sort === 'latest' ? s.sort : undefined,
-      date: typeof s.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.date) ? s.date : undefined,
-      post: typeof s.post === 'string' && s.post.trim() ? s.post.trim() : undefined,
-    }
-  },
-  loaderDeps: ({ search }) => ({
-    type: search.type, cat: search.cat, tag: search.tag, sort: search.sort, date: search.date,
+  validateSearch: (s: Record<string, unknown>): HomeSearchParams => ({
+    type: s.type === 'show_hn' || s.type === 'ask_hn' || s.type === 'deep' ? s.type : undefined,
+    cat: typeof s.cat === 'string' && s.cat !== 'all' ? s.cat : undefined,
+    tag: typeof s.tag === 'string' && s.tag.trim() ? s.tag.trim() : undefined,
+    sort: s.sort === 'score' || s.sort === 'comments' || s.sort === 'latest' ? s.sort : undefined,
+    post: typeof s.post === 'string' && s.post.trim() ? s.post.trim() : undefined,
   }),
+  loaderDeps: ({ search }) => ({ type: search.type, cat: search.cat, tag: search.tag, sort: search.sort }),
   loader: ({ deps }) => fetchFeedList({ data: { ...deps, type: deps.type ?? 'all', sort: deps.sort ?? 'latest', limit: PAGE_SIZE } }),
   component: HomeReader,
 })
@@ -59,22 +45,17 @@ function HomeReader() {
   }))
   const [loadingMore, setLoadingMore] = useState(false)
   const [loadMoreError, setLoadMoreError] = useState(false)
-  const [patchedItems, setPatchedItems] = useState<Record<string, FeedItem>>({})
   const loadSeqRef = useRef(0)
 
   const extraItems = pages.base === data ? pages.extra : []
   const nextCursor = pages.base === data ? pages.nextCursor : data.nextCursor
-  const allItems = useMemo(() => {
-    const raw = extraItems.length ? [...data.items, ...extraItems] : data.items
-    return Object.keys(patchedItems).length ? raw.map((it) => patchedItems[it.id] ?? it) : raw
-  }, [data.items, extraItems, patchedItems])
+  const allItems = useMemo(() => (extraItems.length ? [...data.items, ...extraItems] : data.items), [data.items, extraItems])
 
   useEffect(() => {
     loadSeqRef.current += 1
     setLoadingMore(false)
     setLoadMoreError(false)
   }, [data])
-
   useEffect(() => {
     if (search.post) setSelectedId(search.post)
   }, [search.post])
@@ -96,29 +77,20 @@ function HomeReader() {
     setLoadMoreError(false)
     try {
       const res = await fetchFeedList({
-        data: {
-          type: search.type ?? 'all',
-          cat: search.cat,
-          tag: search.tag,
-          sort: search.sort ?? 'latest',
-          date: search.date,
-          cursor: nextCursor,
-          limit: PAGE_SIZE,
-        },
+        data: { type: search.type ?? 'all', cat: search.cat, tag: search.tag, sort: search.sort ?? 'latest', cursor: nextCursor, limit: PAGE_SIZE },
       })
       if (seq !== loadSeqRef.current) return
       setPages((prev) => {
         const prevExtra = prev.base === data ? prev.extra : []
         const seen = new Set([...data.items.map((i) => i.id), ...prevExtra.map((i) => i.id)])
-        const appended = res.items.filter((i) => !seen.has(i.id))
-        return { base: data, extra: [...prevExtra, ...appended], nextCursor: res.nextCursor }
+        return { base: data, extra: [...prevExtra, ...res.items.filter((i) => !seen.has(i.id))], nextCursor: res.nextCursor }
       })
     } catch {
       if (seq === loadSeqRef.current) setLoadMoreError(true)
     } finally {
       if (seq === loadSeqRef.current) setLoadingMore(false)
     }
-  }, [data, loadingMore, nextCursor, search.cat, search.date, search.sort, search.tag, search.type])
+  }, [data, loadingMore, nextCursor, search.cat, search.sort, search.tag, search.type])
 
   const patchSearch = (patch: Partial<HomeSearchParams>) => navigate({ search: (prev) => ({ ...prev, ...patch }) })
 
@@ -142,9 +114,7 @@ function HomeReader() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const el = document.activeElement as HTMLElement | null
-      if (el?.tagName === 'INPUT' || el?.tagName === 'TEXTAREA' || el?.isContentEditable) return
-      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || !visibleItems.length) return
-
+      if (el?.tagName === 'INPUT' || el?.tagName === 'TEXTAREA' || el?.isContentEditable || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || !visibleItems.length) return
       const curIdx = activeItem ? visibleItems.findIndex((i) => i.id === activeItem.id) : 0
       if (e.key === 'j' || e.key === 'k') {
         if (e.key === 'j' && curIdx >= visibleItems.length - 1) {
@@ -170,7 +140,6 @@ function HomeReader() {
         onToggleTheme={toggleTheme}
         onResetAll={resetAll}
       />
-
       <div className="c2c-body">
         <div className={`c2c-split ${mobileReading ? 'mobile-reading' : ''}`}>
           <WireList
@@ -200,7 +169,6 @@ function HomeReader() {
             onToggleShowEn={() => updatePrefs({ showEn: !prefs.showEn })}
             onSelectTag={(tag) => patchSearch({ tag: search.tag?.toLowerCase() === tag.toLowerCase() ? undefined : tag, post: undefined })}
             onMobileBack={() => setMobileReading(false)}
-            onItemUpdated={(fresh) => setPatchedItems((prev) => ({ ...prev, [fresh.id]: fresh }))}
           />
         </div>
       </div>

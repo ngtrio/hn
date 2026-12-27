@@ -8,11 +8,7 @@ export interface ReaderPrefs {
   showEn: boolean
 }
 
-const KEYS = {
-  read: 'hnfeed:v1:read',
-  prefs: 'hnfeed:v1:prefs',
-  adminToken: 'hnfeed:v1:admin_token',
-}
+const KEYS = { read: 'hnfeed:v1:read', prefs: 'hnfeed:v1:prefs', adminToken: 'hnfeed:v1:admin_token' }
 const ADMIN_AUTH_EVENT = 'hnfeed:admin-auth'
 const DEFAULT_PREFS: ReaderPrefs = { theme: 'light', wireDensity: 'rich', hideRead: false, showEn: true }
 
@@ -31,17 +27,29 @@ function writeJson(key: string, value: unknown): void {
   try { localStorage.setItem(key, JSON.stringify(value)) } catch {}
 }
 
-export function readStoredAdminToken(): string | null {
-  if (typeof window === 'undefined') return null
-  try {
-    const v = localStorage.getItem(KEYS.adminToken)?.trim()
-    return v || null
-  } catch {
-    return null
-  }
+export async function adminFetch<T extends object>(
+  token: string,
+  path: string,
+  body?: unknown,
+): Promise<{ ok: boolean; status: number; data: Partial<T> & { error?: string } }> {
+  const res = await fetch(path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  })
+  const data = (await res.json().catch(() => ({}))) as Partial<T> & { error?: string }
+  return { ok: res.ok, status: res.status, data }
 }
 
-export function writeStoredAdminToken(token: string | null): void {
+function readAdminToken(): string | null {
+  if (typeof window === 'undefined') return null
+  try { return localStorage.getItem(KEYS.adminToken)?.trim() || null } catch { return null }
+}
+
+function writeAdminToken(token: string | null): void {
   if (typeof window === 'undefined') return
   try {
     const clean = token?.trim() || null
@@ -54,15 +62,12 @@ export function writeStoredAdminToken(token: string | null): void {
 let adminHydrated = false
 
 export function useAdminToken(): [string | null, (token: string | null) => void, boolean] {
-  const [token, setTokenState] = useState<string | null>(() => (adminHydrated ? readStoredAdminToken() : null))
+  const [token, setTokenState] = useState<string | null>(() => (adminHydrated ? readAdminToken() : null))
   const [ready, setReady] = useState<boolean>(() => adminHydrated)
 
   useEffect(() => {
     adminHydrated = true
-    const sync = () => {
-      setTokenState(readStoredAdminToken())
-      setReady(true)
-    }
+    const sync = () => { setTokenState(readAdminToken()); setReady(true) }
     sync()
     window.addEventListener(ADMIN_AUTH_EVENT, sync)
     window.addEventListener('storage', sync)
@@ -74,7 +79,7 @@ export function useAdminToken(): [string | null, (token: string | null) => void,
 
   const setToken = useCallback((next: string | null) => {
     const clean = next?.trim() || null
-    writeStoredAdminToken(clean)
+    writeAdminToken(clean)
     setTokenState(clean)
     setReady(true)
   }, [])
@@ -125,23 +130,19 @@ export function useReaderState(autoMarkReadId?: string | null) {
     setReadIds(reads)
   }, [autoMarkReadId])
 
-  const updatePrefs = useCallback((patch: Partial<ReaderPrefs>) => {
+  const updatePrefs = useCallback((patch: Partial<ReaderPrefs> | ((prev: ReaderPrefs) => Partial<ReaderPrefs>)) => {
     setPrefs((prev) => {
-      const next = { ...prev, ...patch }
+      const next = { ...prev, ...(typeof patch === 'function' ? patch(prev) : patch) }
       writeJson(KEYS.prefs, next)
       document.documentElement.setAttribute('data-theme', next.theme)
       return next
     })
   }, [])
 
-  const toggleTheme = useCallback(() => {
-    setPrefs((prev) => {
-      const next: ReaderPrefs = { ...prev, theme: prev.theme === 'dark' ? 'light' : 'dark' }
-      writeJson(KEYS.prefs, next)
-      document.documentElement.setAttribute('data-theme', next.theme)
-      return next
-    })
-  }, [])
+  const toggleTheme = useCallback(
+    () => updatePrefs((p) => ({ theme: p.theme === 'dark' ? 'light' : 'dark' })),
+    [updatePrefs],
+  )
 
   const mutateRead = useCallback((id: string, toggle: boolean) => {
     setReadIds((prev) => {

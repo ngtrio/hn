@@ -4,20 +4,18 @@ import { useDismiss } from '~/lib/local-state'
 import type { ChannelFilter } from '~/lib/types'
 import { MoonIcon, RssIcon, SunIcon } from './icons'
 
+const CHANNELS: Array<{ val: ChannelFilter; label: string; suffix?: string }> = [
+  { val: 'all', label: '全部' },
+  { val: 'deep', label: '深读' },
+  { val: 'show_hn', label: 'Show', suffix: ' HN' },
+  { val: 'ask_hn', label: 'Ask', suffix: ' HN' },
+]
+
 function MastheadShell({
-  left,
-  stretch = false,
-  theme,
-  onToggleTheme,
-  showStatsLink = false,
-  showAdminLink = true,
+  left, stretch = false, theme, onToggleTheme, showStatsLink = false, showAdminLink = true,
 }: {
-  left: ReactNode
-  stretch?: boolean
-  theme: 'light' | 'dark'
-  onToggleTheme: () => void
-  showStatsLink?: boolean
-  showAdminLink?: boolean
+  left: ReactNode; stretch?: boolean; theme: 'light' | 'dark'; onToggleTheme: () => void
+  showStatsLink?: boolean; showAdminLink?: boolean
 }) {
   const [rssOpen, setRssOpen] = useState(false)
   const rssRef = useRef<HTMLDivElement>(null)
@@ -31,38 +29,19 @@ function MastheadShell({
         <div className={`mast-left ${stretch ? 'mast-stretch' : ''}`}>{left}</div>
         <div className="mast-right">
           <div ref={rssRef} className="menu-anchor">
-            <button
-              type="button"
-              className={`icon-btn tip ${rssOpen ? 'active' : ''}`}
-              data-tip="订阅源 RSS"
-              aria-label="订阅源 RSS"
-              aria-expanded={rssOpen}
-              onClick={() => setRssOpen((v) => !v)}
-            >
+            <button type="button" className={`icon-btn tip ${rssOpen ? 'active' : ''}`} data-tip="订阅源 RSS" aria-label="订阅源 RSS" aria-expanded={rssOpen} onClick={() => setRssOpen((v) => !v)}>
               <RssIcon />
             </button>
             {rssOpen && (
               <div className="nav-menu">
                 <div className="nav-menu-head">订阅源</div>
-                <a href="/feed.xml" target="_blank" rel="noopener noreferrer" className="nav-menu-item" onClick={closeRss}>
-                  <span>Atom XML</span><span className="nav-menu-meta">↗</span>
-                </a>
-                <a href="/feed.json" target="_blank" rel="noopener noreferrer" className="nav-menu-item" onClick={closeRss}>
-                  <span>JSON Feed</span><span className="nav-menu-meta">↗</span>
-                </a>
+                <a href="/feed.xml" target="_blank" rel="noopener noreferrer" className="nav-menu-item" onClick={closeRss}><span>Atom XML</span><span className="nav-menu-meta">↗</span></a>
+                <a href="/feed.json" target="_blank" rel="noopener noreferrer" className="nav-menu-item" onClick={closeRss}><span>JSON Feed</span><span className="nav-menu-meta">↗</span></a>
                 {(showStatsLink || showAdminLink) && (
                   <div className="show-sm">
                     <div className="nav-menu-div" />
-                    {showStatsLink && (
-                      <Link to="/stats" className="nav-menu-item" onClick={closeRss}>
-                        <span>同步状态</span><span className="nav-menu-meta">/stats</span>
-                      </Link>
-                    )}
-                    {showAdminLink && (
-                      <Link to="/admin" className="nav-menu-item" onClick={closeRss}>
-                        <span>管理控制台</span><span className="nav-menu-meta">/admin</span>
-                      </Link>
-                    )}
+                    {showStatsLink && <Link to="/stats" className="nav-menu-item" onClick={closeRss}><span>同步状态</span><span className="nav-menu-meta">/stats</span></Link>}
+                    {showAdminLink && <Link to="/admin" className="nav-menu-item" onClick={closeRss}><span>管理控制台</span><span className="nav-menu-meta">/admin</span></Link>}
                   </div>
                 )}
               </div>
@@ -80,24 +59,13 @@ function MastheadShell({
 }
 
 export function SubpageMasthead({
-  backLabel,
-  theme,
-  onToggleTheme,
-  showStatsLink = false,
-  showAdminLink = true,
+  backLabel, theme, onToggleTheme, showStatsLink = false, showAdminLink = true,
 }: {
-  backLabel: string
-  theme: 'light' | 'dark'
-  onToggleTheme: () => void
-  showStatsLink?: boolean
-  showAdminLink?: boolean
+  backLabel: string; theme: 'light' | 'dark'; onToggleTheme: () => void; showStatsLink?: boolean; showAdminLink?: boolean
 }) {
   return (
     <MastheadShell
-      theme={theme}
-      onToggleTheme={onToggleTheme}
-      showStatsLink={showStatsLink}
-      showAdminLink={showAdminLink}
+      theme={theme} onToggleTheme={onToggleTheme} showStatsLink={showStatsLink} showAdminLink={showAdminLink}
       left={
         <>
           <Link to="/" className="brand-lockup"><span className="brand-dot" /><span>HN 深度电讯</span></Link>
@@ -110,40 +78,19 @@ export function SubpageMasthead({
 }
 
 export function Masthead({
-  hnType,
-  theme,
-  onSelectType,
-  onToggleTheme,
-  onResetAll,
+  hnType, theme, onSelectType, onToggleTheme, onResetAll,
 }: {
-  hnType: ChannelFilter
-  theme: 'light' | 'dark'
-  onSelectType: (type: ChannelFilter) => void
-  onToggleTheme: () => void
-  onResetAll: () => void
+  hnType: ChannelFilter; theme: 'light' | 'dark'; onSelectType: (type: ChannelFilter) => void; onToggleTheme: () => void; onResetAll: () => void
 }) {
-  const channels: Array<{ val: ChannelFilter; label: string; suffix?: string }> = [
-    { val: 'all', label: '全部' },
-    { val: 'deep', label: '深读' },
-    { val: 'show_hn', label: 'Show', suffix: ' HN' },
-    { val: 'ask_hn', label: 'Ask', suffix: ' HN' },
-  ]
-
   return (
     <MastheadShell
-      stretch
-      theme={theme}
-      onToggleTheme={onToggleTheme}
-      showStatsLink
-      showAdminLink
+      stretch theme={theme} onToggleTheme={onToggleTheme} showStatsLink showAdminLink
       left={
         <>
-          <button type="button" className="brand-lockup" onClick={onResetAll} title="重置筛选">
-            <span className="brand-dot" /><span>HN 深度电讯</span>
-          </button>
+          <button type="button" className="brand-lockup" onClick={onResetAll} title="重置筛选"><span className="brand-dot" /><span>HN 深度电讯</span></button>
           <span className="mast-sep" />
           <nav className="mast-tabs" aria-label="频道">
-            {channels.map((ch) => (
+            {CHANNELS.map((ch) => (
               <button key={ch.val} type="button" className={`mast-tab ${hnType === ch.val ? 'active' : ''}`} onClick={() => onSelectType(ch.val)}>
                 <span>{ch.label}{ch.suffix && <span className="hide-xs">{ch.suffix}</span>}</span>
               </button>

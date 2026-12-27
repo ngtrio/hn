@@ -1,26 +1,15 @@
 const pad2 = (n: number) => String(n).padStart(2, '0')
-
 const SHANGHAI_FMT = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'Asia/Shanghai',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 })
 
-function shanghaiParts(d: Date) {
-  return Object.fromEntries(SHANGHAI_FMT.formatToParts(d).map((x) => [x.type, x.value]))
-}
+const shanghaiParts = (d: Date) => Object.fromEntries(SHANGHAI_FMT.formatToParts(d).map((x) => [x.type, x.value]))
 
 function formatUtcOffset(offsetMinutes: number): string {
   if (offsetMinutes === 0) return 'UTC'
-  const sign = offsetMinutes > 0 ? '+' : '-'
   const abs = Math.abs(offsetMinutes)
-  const h = Math.floor(abs / 60)
-  const m = abs % 60
-  return m === 0 ? `UTC${sign}${h}` : `UTC${sign}${h}:${pad2(m)}`
+  const h = Math.floor(abs / 60), m = abs % 60
+  return `UTC${offsetMinutes > 0 ? '+' : '-'}${h}${m ? `:${pad2(m)}` : ''}`
 }
 
 export function formatDateTimeTz(iso: string, local = false): string {
@@ -34,14 +23,12 @@ export function formatDateTimeTz(iso: string, local = false): string {
 }
 
 export function formatDateGroupLabel(dateStr: string): string {
-  const now = Date.now()
   const day = (ms: number) => {
     const p = shanghaiParts(new Date(ms))
     return `${p.year}-${p.month}-${p.day}`
   }
-  if (dateStr === day(now)) return `${dateStr} · 今日`
-  if (dateStr === day(now - 86400_000)) return `${dateStr} · 昨日`
-  return dateStr
+  const now = Date.now()
+  return dateStr === day(now) ? `${dateStr} · 今日` : dateStr === day(now - 86400_000) ? `${dateStr} · 昨日` : dateStr
 }
 
 export function formatRelativeAge(iso: string): string {

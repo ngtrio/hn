@@ -5,22 +5,14 @@ import type { FeedQuery } from './types'
 
 export const fetchFeedList = createServerFn({ method: 'GET' })
   .validator((input: FeedQuery | undefined) => input ?? {})
-  .handler(async ({ data }) => {
-    return listItems(env.DB, data)
-  })
+  .handler(({ data }) => listItems(env.DB, data))
 
 export const fetchItemById = createServerFn({ method: 'GET' })
   .validator((input: { id: string }) => input)
-  .handler(async ({ data }) => {
-    return getItemById(env.DB, data.id)
-  })
+  .handler(({ data }) => getItemById(env.DB, data.id))
 
 export const fetchFullComments = createServerFn({ method: 'GET' })
   .validator((input: { id: string }) => input)
-  .handler(async ({ data }) => {
-    return getFullCommentsByItemId(env.DB, data.id)
-  })
+  .handler(({ data }) => getFullCommentsByItemId(env.DB, data.id))
 
-export const fetchStatsSummary = createServerFn({ method: 'GET' }).handler(async () => {
-  return getStatsSummary(env.DB)
-})
+export const fetchStatsSummary = createServerFn({ method: 'GET' }).handler(() => getStatsSummary(env.DB))

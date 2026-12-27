@@ -5,50 +5,31 @@ import {
   createManualJob,
   findActiveManualJob,
   getAdminOverviewData,
-  getLatestJobForItem,
-  getManualJobById,
   saveCollectorSettings,
   updateManualJob,
 } from '~/lib/db'
-import type { AdminOverviewResponse, CollectorSettings } from '~/lib/types'
+import type { AdminOverviewResponse, CollectorSettings, ManualJobType } from '~/lib/types'
+
+const HN_ID_RE = /^(?:hn:)?(\d+)$|[?&]id=(\d+)|\/post\/hn:(\d+)|\/items?\/(\d+)/i
 
 export function parseHnExternalId(raw: string): string | null {
-  const s = raw.trim()
+  let s = raw.trim()
   if (!s) return null
-  if (/^\d+$/.test(s)) return s
-  const hnPrefix = /^hn:(\d+)$/i.exec(s)
-  if (hnPrefix) return hnPrefix[1]
-
-  let decoded = s
   try {
-    decoded = decodeURIComponent(s)
+    s = decodeURIComponent(s)
   } catch {}
-
-  const queryMatch = /[?&]id=(\d+)/i.exec(decoded)
-  if (queryMatch) return queryMatch[1]
-  const postMatch = /\/post\/hn:(\d+)/i.exec(decoded)
-  if (postMatch) return postMatch[1]
-  const itemPathMatch = /\/items?\/(\d+)/i.exec(decoded)
-  if (itemPathMatch) return itemPathMatch[1]
-  return null
+  const m = HN_ID_RE.exec(s)
+  return m ? (m[1] || m[2] || m[3] || m[4] || null) : null
 }
 
 async function dispatchGithubWorkflow(
   inputs: Record<string, string>,
 ): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
   const token = env.GITHUB_DISPATCH_TOKEN?.trim()
-  if (!token) {
-    return {
-      ok: false,
-      status: 503,
-      error: '未配置 GITHUB_DISPATCH_TOKEN Secret，无法即时触发 GitHub Actions 工作流',
-    }
-  }
+  if (!token) return { ok: false, status: 503, error: '未配置 GITHUB_DISPATCH_TOKEN Secret，无法即时触发 GitHub Actions 工作流' }
   const repo = (env.GITHUB_REPO || 'ngtrio/hn').trim()
   const workflow = (env.GITHUB_WORKFLOW || 'sync-hn.yml').trim()
-  const ref = (env.GITHUB_REF || 'main').trim()
   const url = `https://api.github.com/repos/${repo}/actions/workflows/${encodeURIComponent(workflow)}/dispatches`
-
   try {
     const res = await fetch(url, {
       method: 'POST',
@@ -59,26 +40,18 @@ async function dispatchGithubWorkflow(
         'User-Agent': 'hn-ngtrio-worker',
         'X-GitHub-Api-Version': '2022-11-28',
       },
-      body: JSON.stringify({ ref, inputs }),
+      body: JSON.stringify({ ref: (env.GITHUB_REF || 'main').trim(), inputs }),
     })
     if (res.status === 204 || res.ok) return { ok: true }
     const detail = (await res.text().catch(() => '')).slice(0, 240)
-    return {
-      ok: false,
-      status: 502,
-      error: `GitHub Actions 触发失败 (HTTP ${res.status})${detail ? `: ${detail}` : ''}`,
-    }
+    return { ok: false, status: 502, error: `GitHub Actions 触发失败 (HTTP ${res.status})${detail ? `: ${detail}` : ''}` }
   } catch (err) {
-    return {
-      ok: false,
-      status: 502,
-      error: `调用 GitHub API 失败: ${err instanceof Error ? err.message : String(err)}`,
-    }
+    return { ok: false, status: 502, error: `调用 GitHub API 失败: ${err instanceof Error ? err.message : String(err)}` }
   }
 }
 
 interface TriggerPayload {
-  type?: 'full_comments' | 'sync_now'
+  type?: ManualJobType
   target?: string
   limit?: number
 }
@@ -91,27 +64,13 @@ export const Route = createFileRoute('/api/admin/$action')({
         if (authErr) return authErr
 
         if (params.action === 'overview') {
-          const data = await getAdminOverviewData(env.DB)
           const body: AdminOverviewResponse = {
             dispatchConfigured: Boolean(env.GITHUB_DISPATCH_TOKEN?.trim()),
             githubRepo: (env.GITHUB_REPO || 'ngtrio/hn').trim(),
             githubWorkflow: (env.GITHUB_WORKFLOW || 'sync-hn.yml').trim(),
-            ...data,
+            ...(await getAdminOverviewData(env.DB)),
           }
           return Response.json(body)
-        }
-
-        if (params.action === 'job') {
-          const sp = new URL(request.url).searchParams
-          const idParam = sp.get('id')
-          const itemIdParam = sp.get('item_id')
-          if (idParam && /^\d+$/.test(idParam)) {
-            return Response.json({ job: await getManualJobById(env.DB, Number(idParam)) })
-          }
-          if (itemIdParam) {
-            return Response.json({ job: await getLatestJobForItem(env.DB, itemIdParam) })
-          }
-          return Response.json({ error: 'Missing id or item_id' }, { status: 400 })
         }
 
         return new Response(null, { status: 404 })
@@ -125,75 +84,42 @@ export const Route = createFileRoute('/api/admin/$action')({
             'ADMIN_TOKEN',
           )
           if (parsed.error) return parsed.error
-          const settings = await saveCollectorSettings(env.DB, parsed.data)
-          return Response.json({ ok: true, settings })
+          return Response.json({ ok: true, settings: await saveCollectorSettings(env.DB, parsed.data) })
         }
 
         if (params.action === 'trigger') {
           const parsed = await parseAuthorizedJson<TriggerPayload>(request, env.ADMIN_TOKEN, 'ADMIN_TOKEN')
           if (parsed.error) return parsed.error
-          const jobType = parsed.data.type === 'sync_now' ? 'sync_now' : 'full_comments'
+          const jobType: ManualJobType = parsed.data.type === 'sync_now' ? 'sync_now' : 'full_comments'
+
+          let externalId: string | null = null
+          let itemId: string | null = null
+          const inputs: Record<string, string> = {}
 
           if (jobType === 'sync_now') {
-            const existing = await findActiveManualJob(env.DB, 'sync_now', null)
-            if (existing) {
-              return Response.json({ ok: true, job: existing, deduplicated: true })
+            if (typeof parsed.data.limit === 'number' && parsed.data.limit > 0) {
+              inputs.limit = String(Math.min(100, Math.round(parsed.data.limit)))
             }
-            const job = await createManualJob(env.DB, {
-              jobType: 'sync_now',
-              externalId: null,
-              itemId: null,
-              fullComments: false,
-            })
-            const limitStr =
-              typeof parsed.data.limit === 'number' && parsed.data.limit > 0
-                ? String(Math.min(100, Math.round(parsed.data.limit)))
-                : ''
-            const disp = await dispatchGithubWorkflow({
-              job_id: String(job.id),
-              ...(limitStr ? { limit: limitStr } : {}),
-            })
-            if (!disp.ok) {
-              const failed = await updateManualJob(env.DB, {
-                id: job.id,
-                status: 'error',
-                message: disp.error,
-              })
-              return Response.json({ error: disp.error, job: failed }, { status: disp.status })
+          } else {
+            externalId = parseHnExternalId(parsed.data.target ?? '')
+            if (!externalId) {
+              return Response.json(
+                { error: '请输入有效的 Hacker News 帖子 ID 或讨论页链接（如 42501234 或 https://news.ycombinator.com/item?id=42501234）' },
+                { status: 400 },
+              )
             }
-            return Response.json({ ok: true, job }, { status: 202 })
+            itemId = `hn:${externalId}`
+            inputs.item_id = externalId
+            inputs.full_comments = 'true'
           }
 
-          const extId = parseHnExternalId(parsed.data.target ?? '')
-          if (!extId) {
-            return Response.json(
-              { error: '请输入有效的 Hacker News 帖子 ID 或讨论页链接（如 42501234 或 https://news.ycombinator.com/item?id=42501234）' },
-              { status: 400 },
-            )
-          }
-          const itemId = `hn:${extId}`
-          const existing = await findActiveManualJob(env.DB, 'full_comments', itemId)
-          if (existing) {
-            return Response.json({ ok: true, job: existing, deduplicated: true })
-          }
+          const existing = await findActiveManualJob(env.DB, jobType, itemId)
+          if (existing) return Response.json({ ok: true, job: existing, deduplicated: true })
 
-          const job = await createManualJob(env.DB, {
-            jobType: 'full_comments',
-            externalId: extId,
-            itemId,
-            fullComments: true,
-          })
-          const disp = await dispatchGithubWorkflow({
-            item_id: extId,
-            full_comments: 'true',
-            job_id: String(job.id),
-          })
+          const job = await createManualJob(env.DB, { jobType, externalId, itemId })
+          const disp = await dispatchGithubWorkflow({ ...inputs, job_id: String(job.id) })
           if (!disp.ok) {
-            const failed = await updateManualJob(env.DB, {
-              id: job.id,
-              status: 'error',
-              message: disp.error,
-            })
+            const failed = await updateManualJob(env.DB, { id: job.id, status: 'error', message: disp.error })
             return Response.json({ error: disp.error, job: failed }, { status: disp.status })
           }
           return Response.json({ ok: true, job }, { status: 202 })

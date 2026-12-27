@@ -56,13 +56,8 @@ class LlmFeaturedThreadPick(LlmThreadNodePick):
     summary_zh: str = ""
 
 
-class LlmCommentTranslationItem(BaseModel):
-    ref: int
-    zh: str
-
-
 class LlmCommentTranslationBatch(BaseModel):
-    translations: list[LlmCommentTranslationItem] = Field(default_factory=list)
+    translations: list[LlmThreadNodePick] = Field(default_factory=list)
 
 
 class _LlmItemMeta(BaseModel):
@@ -101,25 +96,6 @@ class ExistingItemState(BaseModel):
     score: int
     num_comments: int
     last_summarized_comments: int
-    comment_refresh_count: int
     full_comments_count: int = 0
     ingested_at: str
     last_comment_refreshed_at: str | None = None
-    extraction_status: str
-
-
-class InternalStateResponse(BaseModel):
-    items: dict[str, ExistingItemState] = Field(default_factory=dict)
-
-
-class TrackedDeepItem(BaseModel):
-    id: str
-    external_id: str
-    score: int
-    num_comments: int
-    full_comments_count: int = 0
-
-
-class InternalConfigResponse(BaseModel):
-    settings: dict[str, int | float] = Field(default_factory=dict)
-    tracked_deep: list[TrackedDeepItem] = Field(default_factory=list)

@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import json
 import logging
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
@@ -12,8 +10,7 @@ from openai import AsyncOpenAI
 from pydantic import BaseModel
 
 from .config import CollectorConfig
-from .extractor import clean_html_text
-from .hn_client import SKIP_TEXTS
+from .hn_client import SKIP_TEXTS, is_valid_comment_text
 from .models import (
     ExtractionResult,
     HnCandidate,
@@ -74,8 +71,7 @@ Rules:
 - Return an exact `ref` entry for every `[N]` target comment.
 JSON: {{"translations":[{{"ref":1,"zh":""}}]}}"""
 
-FULL_BATCH_MAX_ITEMS = 25
-FULL_BATCH_MAX_CHARS = 10_000
+FULL_BATCH_MAX_ITEMS, FULL_BATCH_MAX_CHARS = 25, 10_000
 
 
 @dataclass
@@ -97,7 +93,8 @@ class _FlatCommentEntry:
 
 
 def hydrate_featured_threads(
-    picks: list[LlmFeaturedThreadPick], ref_index: dict[int, RawCommentNode]
+    picks: list[LlmFeaturedThreadPick],
+    ref_index: dict[int, RawCommentNode],
 ) -> list[HydratedCommentThread]:
     seen: set[int] = set()
 
@@ -106,11 +103,15 @@ def hydrate_featured_threads(
         if not real or not zh or pick.ref in seen:
             return None
         seen.add(pick.ref)
-        stance = pick.stance if top and isinstance(pick, LlmFeaturedThreadPick) else None
-        summary = pick.summary_zh.strip() or None if top and isinstance(pick, LlmFeaturedThreadPick) else None
+        is_feat = top and isinstance(pick, LlmFeaturedThreadPick)
         return HydratedCommentThread(
-            id=real.id, author=real.author, created_at=real.created_at, zh=zh, en=real.text,
-            stance=stance, summary_zh=summary,
+            id=real.id,
+            author=real.author,
+            created_at=real.created_at,
+            zh=zh,
+            en=real.text,
+            stance=pick.stance if is_feat else None,
+            summary_zh=(pick.summary_zh.strip() or None) if is_feat else None,
             replies=[c for r in pick.replies[:6] if (c := build(r)) is not None],
         )
 
@@ -123,50 +124,34 @@ def _prepare_full_comment_entries(
     entries: list[_FlatCommentEntry] = []
     by_id: dict[str, tuple[int | None, str]] = {}
 
-    def walk(node: RawCommentNode, parent_ref: int | None, parent_author: str | None, parent_snippet: str | None) -> None:
-        cleaned = clean_html_text(node.text)
-        if not cleaned or cleaned.lower() in SKIP_TEXTS:
+    def walk(node: RawCommentNode, pref: int | None, pauthor: str | None, psnip: str | None) -> None:
+        text = node.text.strip()
+        if not is_valid_comment_text(text):
             by_id[node.id] = (None, "")
             for ch in node.children:
-                walk(ch, parent_ref, parent_author, parent_snippet)
+                walk(ch, pref, pauthor, psnip)
             return
         ref = len(entries) + 1
-        by_id[node.id] = (ref, cleaned)
-        entries.append(
-            _FlatCommentEntry(
-                ref=ref,
-                node_id=node.id,
-                author=node.author,
-                text=cleaned,
-                parent_author=parent_author,
-                parent_snippet=parent_snippet,
-                parent_ref=parent_ref,
-            )
-        )
-        snippet = cleaned[:140].replace("\n", " ")
+        by_id[node.id] = (ref, text)
+        entries.append(_FlatCommentEntry(ref, node.id, node.author, text, pauthor, psnip, pref))
+        snip = text[:140].replace("\n", " ")
         for ch in node.children:
-            walk(ch, ref, node.author, snippet)
+            walk(ch, ref, node.author, snip)
 
     for root in raw_roots:
         walk(root, None, None, None)
-
     return entries, by_id
 
 
-def _chunk_comment_entries(
-    entries: list[_FlatCommentEntry],
-    max_items: int = FULL_BATCH_MAX_ITEMS,
-    max_chars: int = FULL_BATCH_MAX_CHARS,
-) -> list[list[_FlatCommentEntry]]:
+def _chunk_comment_entries(entries: list[_FlatCommentEntry]) -> list[list[_FlatCommentEntry]]:
     batches: list[list[_FlatCommentEntry]] = []
     cur: list[_FlatCommentEntry] = []
     cur_chars = 0
     for e in entries:
         cost = len(e.text) + 32
-        if cur and (len(cur) >= max_items or cur_chars + cost > max_chars):
+        if cur and (len(cur) >= FULL_BATCH_MAX_ITEMS or cur_chars + cost > FULL_BATCH_MAX_CHARS):
             batches.append(cur)
-            cur = []
-            cur_chars = 0
+            cur, cur_chars = [], 0
         cur.append(e)
         cur_chars += cost
     if cur:
@@ -183,8 +168,8 @@ def _hydrate_full_tree(
 
     def build(node: RawCommentNode) -> HydratedCommentThread | None:
         nonlocal count
-        replies = [child_out for ch in node.children if (child_out := build(ch)) is not None]
-        ref, cleaned = by_id.get(node.id, (None, ""))
+        replies = [out for ch in node.children if (out := build(ch)) is not None]
+        ref, text = by_id.get(node.id, (None, ""))
         if ref is None:
             if not replies:
                 return None
@@ -197,24 +182,20 @@ def _hydrate_full_tree(
                 replies=replies,
             )
         count += 1
-        zh = (zh_map.get(ref) or "").strip() or cleaned
         return HydratedCommentThread(
             id=node.id,
             author=node.author,
             created_at=node.created_at,
-            zh=zh,
-            en=cleaned,
+            zh=(zh_map.get(ref) or "").strip() or text,
+            en=text,
             replies=replies,
         )
 
-    tree = [out for r in raw_roots if (out := build(r)) is not None]
-    return tree, count
+    return [out for r in raw_roots if (out := build(r)) is not None], count
 
 
 def _build_cached_zh_map(existing_threads: list[dict[str, Any]] | None) -> dict[tuple[str, str], str]:
     cached: dict[tuple[str, str], str] = {}
-    if not existing_threads:
-        return cached
 
     def walk(nodes: list[dict[str, Any]]) -> None:
         for node in nodes:
@@ -225,24 +206,30 @@ def _build_cached_zh_map(existing_threads: list[dict[str, Any]] | None) -> dict[
             zh = str(node.get("zh") or "").strip()
             if cid and en and zh and zh != en and en.lower() not in SKIP_TEXTS:
                 cached[(cid, en)] = zh
-            replies = node.get("replies")
-            if isinstance(replies, list):
+            if isinstance(replies := node.get("replies"), list):
                 walk(replies)
 
-    walk(existing_threads)
+    if existing_threads:
+        walk(existing_threads)
     return cached
-
-
-ProgressCallback = Callable[[int, int], Awaitable[None] | None]
 
 
 class LlmSynthesizer:
     def __init__(self, config: CollectorConfig) -> None:
         self.config = config
-        self.client = AsyncOpenAI(api_key=config.openai_api_key, base_url=config.openai_base_url, timeout=180.0, max_retries=2)
+        self.client = AsyncOpenAI(
+            api_key=config.openai_api_key,
+            base_url=config.openai_base_url,
+            timeout=180.0,
+            max_retries=2,
+        )
 
     def _build_kwargs(self, messages: list[dict[str, str]]) -> dict[str, Any]:
-        kw: dict[str, Any] = {"model": self.config.openai_model, "messages": messages, "response_format": {"type": "json_object"}}
+        kw: dict[str, Any] = {
+            "model": self.config.openai_model,
+            "messages": messages,
+            "response_format": {"type": "json_object"},
+        }
         if self.config.openai_temperature is not None:
             kw["temperature"] = self.config.openai_temperature
         if self.config.openai_reasoning_effort:
@@ -250,8 +237,9 @@ class LlmSynthesizer:
         return kw
 
     async def _call_json(self, system: str, user: str, schema: type[T], usage: LlmUsage) -> T:
-        msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
-        resp = await self.client.chat.completions.create(**self._build_kwargs(msgs))
+        resp = await self.client.chat.completions.create(
+            **self._build_kwargs([{"role": "system", "content": system}, {"role": "user", "content": user}])
+        )
         usage.calls += 1
         if resp.usage:
             usage.prompt_tokens += int(resp.usage.prompt_tokens or 0)
@@ -263,7 +251,11 @@ class LlmSynthesizer:
         return await self._call_json(ARTICLE_SYSTEM_PROMPT, user, LlmArticleOutput, usage)
 
     async def analyze_comments(
-        self, c: HnCandidate, transcript: str, ref_index: dict[int, RawCommentNode], usage: LlmUsage,
+        self,
+        c: HnCandidate,
+        transcript: str,
+        ref_index: dict[int, RawCommentNode],
+        usage: LlmUsage,
     ) -> tuple[str, list[HydratedCommentThread]]:
         if not transcript:
             return "", []
@@ -272,7 +264,12 @@ class LlmSynthesizer:
         return out.comment_consensus_zh, hydrate_featured_threads(out.featured_threads, ref_index)
 
     async def synthesize_restricted(
-        self, c: HnCandidate, ext: ExtractionResult, transcript: str, ref_index: dict[int, RawCommentNode], usage: LlmUsage,
+        self,
+        c: HnCandidate,
+        ext: ExtractionResult,
+        transcript: str,
+        ref_index: dict[int, RawCommentNode],
+        usage: LlmUsage,
     ) -> tuple[LlmRestrictedOutput, list[HydratedCommentThread]]:
         user = f"Title: {c.title_original}\nType: {c.hn_type} | Domain: {c.domain or 'HN'} | OP: @{c.author or 'unknown'}\nScore: {c.score} pts, {c.num_comments} comments | reason: {ext.reason or 'restricted'}\n\n=== HN COMMENTS ===\n{transcript or '(No comments yet)'}"
         out = await self._call_json(RESTRICTED_SYSTEM_PROMPT, user, LlmRestrictedOutput, usage)
@@ -285,7 +282,6 @@ class LlmSynthesizer:
         usage: LlmUsage,
         *,
         existing_threads: list[dict[str, Any]] | None = None,
-        on_progress: ProgressCallback | None = None,
     ) -> tuple[list[HydratedCommentThread], int]:
         entries, by_id = _prepare_full_comment_entries(raw_roots)
         total = len(entries)
@@ -296,27 +292,16 @@ class LlmSynthesizer:
         zh_map: dict[int, str] = {}
         to_translate: list[_FlatCommentEntry] = []
         for e in entries:
-            hit = cached.get((e.node_id, e.text))
-            if hit:
+            if hit := cached.get((e.node_id, e.text)):
                 zh_map[e.ref] = hit
             else:
                 to_translate.append(e)
-
-        done_count = len(zh_map)
-        if on_progress:
-            res = on_progress(done_count, total)
-            if inspect.isawaitable(res):
-                await res
 
         if not to_translate:
             logger.info("Full comment cache hit 100%% for %s (%d comments reused)", c.item_id, total)
             return _hydrate_full_tree(raw_roots, by_id, zh_map)
 
-        logger.info(
-            "Translating comments for %s: total=%d reused=%d new_or_edited=%d",
-            c.item_id, total, done_count, len(to_translate),
-        )
-        batches = _chunk_comment_entries(to_translate)
+        logger.info("Translating comments for %s: total=%d reused=%d new_or_edited=%d", c.item_id, total, len(zh_map), len(to_translate))
         sem = asyncio.Semaphore(max(1, self.config.concurrency))
 
         def format_batch(batch: list[_FlatCommentEntry]) -> str:
@@ -326,41 +311,31 @@ class LlmSynthesizer:
                 if e.parent_ref and e.parent_ref not in in_batch and e.parent_author and e.parent_snippet:
                     lines.append(f'(context: reply to @{e.parent_author}: "{e.parent_snippet}")')
                 lines.append(f"[{e.ref}] (@{e.author}) {e.text}")
-            header = f"Story Title: {c.title_original}\nOP: @{c.author or 'unknown'}\n\n=== TARGET COMMENTS ==="
-            return f"{header}\n" + "\n\n".join(lines)
+            return f"Story Title: {c.title_original}\nOP: @{c.author or 'unknown'}\n\n=== TARGET COMMENTS ===\n" + "\n\n".join(lines)
 
         async def run_batch(batch: list[_FlatCommentEntry]) -> None:
-            nonlocal done_count
             async with sem:
-                out = await self._call_json(FULL_TRANSLATE_SYSTEM_PROMPT, format_batch(batch), LlmCommentTranslationBatch, usage)
-                got = {item.ref: item.zh.strip() for item in out.translations if item.zh.strip()}
-                missing = [e for e in batch if e.ref not in got]
-                if missing:
+                got: dict[int, str] = {}
+                pending = batch
+                for attempt in range(2):
                     try:
-                        retry_out = await self._call_json(
+                        out = await self._call_json(
                             FULL_TRANSLATE_SYSTEM_PROMPT,
-                            format_batch(missing),
+                            format_batch(pending),
                             LlmCommentTranslationBatch,
                             usage,
                         )
-                        for item in retry_out.translations:
-                            if item.zh.strip():
-                                got[item.ref] = item.zh.strip()
+                        got.update({item.ref: z for item in out.translations if (z := item.zh.strip())})
                     except Exception as exc:
-                        logger.warning("Retry for %d missing comment translations failed: %s", len(missing), exc)
+                        if attempt == 0:
+                            raise
+                        logger.warning("Retry for %d missing comment translations failed: %s", len(pending), exc)
+                    pending = [e for e in batch if e.ref not in got]
+                    if not pending:
+                        break
+                zh_map.update(got)
 
-                for e in batch:
-                    if e.ref in got:
-                        zh_map[e.ref] = got[e.ref]
-
-                done_count += len(batch)
-                if on_progress:
-                    res = on_progress(done_count, total)
-                    if inspect.isawaitable(res):
-                        await res
-
-        await asyncio.gather(*(run_batch(b) for b in batches))
+        await asyncio.gather(*(run_batch(b) for b in _chunk_comment_entries(to_translate)))
         if not zh_map:
             raise RuntimeError("Full comment translation returned zero translated items")
-
         return _hydrate_full_tree(raw_roots, by_id, zh_map)

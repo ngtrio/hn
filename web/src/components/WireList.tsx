@@ -10,21 +10,14 @@ const SORT_CYCLE: SortMode[] = ['latest', 'score', 'comments']
 const SORT_LABELS: Record<SortMode, string> = { latest: '最新', score: '高赞', comments: '热议' }
 
 interface WireListProps {
-  items: FeedItem[]
-  selectedId: string | null
-  scrollSignal: { id: string; seq: number } | null
-  filter: { cat?: string; tag?: string; sort?: SortMode }
-  isDeep?: boolean
-  prefs: Pick<ReaderPrefs, 'hideRead' | 'wireDensity'>
-  readIds: Set<string>
-  hasMore: boolean
-  loadingMore: boolean
-  loadMoreError: boolean
+  items: FeedItem[]; selectedId: string | null; scrollSignal: { id: string; seq: number } | null
+  filter: { cat?: string; tag?: string; sort?: SortMode }; isDeep?: boolean
+  prefs: Pick<ReaderPrefs, 'hideRead' | 'wireDensity'>; readIds: Set<string>
+  hasMore: boolean; loadingMore: boolean; loadMoreError: boolean
   onSelect: (item: FeedItem) => void
   onFilter: (patch: { cat?: string; tag?: string; sort?: SortMode; post?: string }) => void
   onUpdatePrefs: (patch: Partial<ReaderPrefs>) => void
-  onLoadMore: () => void
-  onResetFilters: () => void
+  onLoadMore: () => void; onResetFilters: () => void
 }
 
 export function WireList({
@@ -38,16 +31,13 @@ export function WireList({
 
   useEffect(() => {
     if (!scrollSignal || !listRef.current) return
-    listRef.current
-      .querySelector<HTMLElement>(`[data-row-id="${CSS.escape(scrollSignal.id)}"]`)
-      ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    listRef.current.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(scrollSignal.id)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [scrollSignal])
 
   useDismiss(catOpen, barRef, closeCat)
 
   const category = filter.cat ?? 'all'
   const sort = filter.sort ?? 'latest'
-
   const nextSort = SORT_CYCLE[(SORT_CYCLE.indexOf(sort) + 1) % SORT_CYCLE.length]
   const sortTip = `切换为按${SORT_LABELS[nextSort]}`
   const densityTip = prefs.wireDensity === 'rich' ? '切换为紧凑标题' : '切换为含摘要'
@@ -71,10 +61,7 @@ export function WireList({
     }
   }
 
-  const pickCat = (cat: string) => {
-    onFilter({ cat: cat === 'all' ? undefined : cat, post: undefined })
-    setCatOpen(false)
-  }
+  const pickCat = (cat: string) => { onFilter({ cat: cat === 'all' ? undefined : cat, post: undefined }); setCatOpen(false) }
 
   return (
     <div className="wire-wrap">
@@ -84,44 +71,22 @@ export function WireList({
             <span>{category === 'all' ? '全部领域' : getCategoryShortLabel(category)}</span>
             <ChevronDownIcon open={catOpen} />
           </button>
-          {category !== 'all' && (
-            <button type="button" className="clear-x" title="清除领域筛选" aria-label="清除领域筛选" onClick={() => pickCat('all')}>
-              <CloseIcon />
-            </button>
-          )}
+          {category !== 'all' && <button type="button" className="clear-x" title="清除领域筛选" aria-label="清除领域筛选" onClick={() => pickCat('all')}><CloseIcon /></button>}
           {!isDeep && (
             <button type="button" className={`wire-unread ${prefs.hideRead ? 'active' : ''}`} aria-pressed={prefs.hideRead} onClick={() => onUpdatePrefs({ hideRead: !prefs.hideRead })}>
               {prefs.hideRead && <span className="dot-ind" />}<span>未读</span>
             </button>
           )}
-          {filter.tag && (
-            <button type="button" className="nav-btn active xs ellipsis" onClick={() => onFilter({ tag: undefined, post: undefined })}>
-              #{filter.tag} ×
-            </button>
-          )}
+          {filter.tag && <button type="button" className="nav-btn active xs ellipsis" onClick={() => onFilter({ tag: undefined, post: undefined })}>#{filter.tag} ×</button>}
         </div>
 
         <div className="wire-bar-right">
-          <button
-            type="button"
-            className={`sort-cycle tip ${sort !== 'latest' ? 'active' : ''}`}
-            data-tip={sortTip}
-            aria-label={`当前按${SORT_LABELS[sort]}排序，${sortTip}`}
-            onClick={() => onFilter({ sort: nextSort === 'latest' ? undefined : nextSort })}
-          >
+          <button type="button" className={`sort-cycle tip ${sort !== 'latest' ? 'active' : ''}`} data-tip={sortTip} aria-label={`当前按${SORT_LABELS[sort]}排序，${sortTip}`} onClick={() => onFilter({ sort: nextSort === 'latest' ? undefined : nextSort })}>
             <span>{SORT_LABELS[sort]}</span>
-            <span className="sort-pips" aria-hidden="true">
-              {SORT_CYCLE.map((m) => <span key={m} className={`sort-pip ${sort === m ? 'on' : ''}`} />)}
-            </span>
+            <span className="sort-pips" aria-hidden="true">{SORT_CYCLE.map((m) => <span key={m} className={`sort-pip ${sort === m ? 'on' : ''}`} />)}</span>
           </button>
           <span className="mast-sep-sm" />
-          <button
-            type="button"
-            className="icon-btn sm tip"
-            data-tip={densityTip}
-            aria-label={densityTip}
-            onClick={() => onUpdatePrefs({ wireDensity: prefs.wireDensity === 'rich' ? 'compact' : 'rich' })}
-          >
+          <button type="button" className="icon-btn sm tip" data-tip={densityTip} aria-label={densityTip} onClick={() => onUpdatePrefs({ wireDensity: prefs.wireDensity === 'rich' ? 'compact' : 'rich' })}>
             {prefs.wireDensity === 'rich' ? <DensityRichIcon /> : <DensityCompactIcon />}
           </button>
           <span className="tnum muted wire-pos">{posBadge}</span>
@@ -130,13 +95,9 @@ export function WireList({
         {catOpen && (
           <div className="cat-sheet">
             <div className="cat-sheet-grid">
-              <button type="button" className={`pop-item ${category === 'all' ? 'active' : ''}`} onClick={() => pickCat('all')}>
-                <span>全部领域</span>
-              </button>
+              <button type="button" className={`pop-item ${category === 'all' ? 'active' : ''}`} onClick={() => pickCat('all')}><span>全部领域</span></button>
               {CATEGORIES.map((c) => (
-                <button key={c.id} type="button" className={`pop-item ${category === c.id ? 'active' : ''}`} onClick={() => pickCat(category === c.id ? 'all' : c.id)}>
-                  <span>{c.shortLabel}</span>
-                </button>
+                <button key={c.id} type="button" className={`pop-item ${category === c.id ? 'active' : ''}`} onClick={() => pickCat(category === c.id ? 'all' : c.id)}><span>{c.shortLabel}</span></button>
               ))}
             </div>
           </div>
@@ -146,19 +107,9 @@ export function WireList({
       <aside className="wire-col no-scroll" ref={listRef}>
         {!items.length ? (
           <div className="empty-state">
-            <div>
-              {isDeep
-                ? '暂无深读文章，可在文章讨论区点击「开启深读」加入'
-                : prefs.hideRead && hasMore
-                  ? '已加载的电讯条目均已读完'
-                  : '暂无匹配的电讯条目'}
-            </div>
+            <div>{isDeep ? '暂无深读文章，可在文章讨论区点击「开启深读」加入' : prefs.hideRead && hasMore ? '已加载的电讯条目均已读完' : '暂无匹配的电讯条目'}</div>
             <div className="empty-actions">
-              {hasMore && (
-                <button type="button" className="act-btn" disabled={loadingMore} onClick={onLoadMore}>
-                  {loadingMore ? '加载中…' : loadMoreError ? '重试加载' : '加载更多'}
-                </button>
-              )}
+              {hasMore && <button type="button" className="act-btn" disabled={loadingMore} onClick={onLoadMore}>{loadingMore ? '加载中…' : loadMoreError ? '重试加载' : '加载更多'}</button>}
               <button type="button" className="act-btn" onClick={onResetFilters}>重置筛选</button>
             </div>
           </div>
@@ -168,12 +119,7 @@ export function WireList({
               <div key={g.label}>
                 <div className="wire-date-sep"><span>{g.label}</span><span>{g.rows.length}</span></div>
                 {g.rows.map((item) => (
-                  <div
-                    key={item.id}
-                    data-row-id={item.id}
-                    className={`wire-row ${selectedId === item.id ? 'selected' : ''} ${!isDeep && readIds.has(item.id) ? 'read' : ''}`}
-                    onClick={() => onSelect(item)}
-                  >
+                  <div key={item.id} data-row-id={item.id} className={`wire-row ${selectedId === item.id ? 'selected' : ''} ${!isDeep && readIds.has(item.id) ? 'read' : ''}`} onClick={() => onSelect(item)}>
                     <div className="wr-head">
                       <div className="wr-score">
                         <span className={`wr-pts ${item.score >= 350 ? 'hot' : ''}`}>{item.score}</span>
@@ -186,9 +132,7 @@ export function WireList({
                           {item.hn_type === 'show_hn' && <span className="wr-badge">SHOW</span>}
                           {item.hn_type === 'ask_hn' && <span className="wr-badge">ASK</span>}
                           {!isDeep && item.full_comments_count > 0 && <span className="wr-badge">深读</span>}
-                          {item.full_comments_count > 0 && item.num_comments > item.full_comments_count && (
-                            <span className="wr-new">+{item.num_comments - item.full_comments_count} 新评</span>
-                          )}
+                          {item.full_comments_count > 0 && item.num_comments > item.full_comments_count && <span className="wr-new">+{item.num_comments - item.full_comments_count} 新评</span>}
                           {item.extraction_status === 'restricted' && <span className="wr-warn">仅评论</span>}
                           <span>{item.domain || 'HN'}</span>
                           <Time iso={item.published_at} tipAlign="right" />
@@ -201,13 +145,9 @@ export function WireList({
               </div>
             ))}
             <div className="wire-more">
-              {hasMore ? (
-                <button type="button" className="wire-more-btn" disabled={loadingMore} onClick={onLoadMore}>
-                  {loadingMore ? '正在加载更多…' : loadMoreError ? '加载失败，点击重试' : '加载更多'}
-                </button>
-              ) : (
-                <span className="wire-end tnum">已显示全部 {items.length} 条</span>
-              )}
+              {hasMore
+                ? <button type="button" className="wire-more-btn" disabled={loadingMore} onClick={onLoadMore}>{loadingMore ? '正在加载更多…' : loadMoreError ? '加载失败，点击重试' : '加载更多'}</button>
+                : <span className="wire-end tnum">已显示全部 {items.length} 条</span>}
             </div>
           </>
         )}
