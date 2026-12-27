@@ -88,9 +88,6 @@ function AdminPage() {
   const [triggerError, setTriggerError] = useState<string | null>(null)
   const [triggerNotice, setTriggerNotice] = useState<string | null>(null)
 
-  const [checkingTracked, setCheckingTracked] = useState(false)
-  const [trackedMsg, setTrackedMsg] = useState<string | null>(null)
-
   const [settingsForm, setSettingsForm] = useState<CollectorSettings>(
     () => initialOverview?.settings ?? DEFAULT_COLLECTOR_SETTINGS,
   )
@@ -220,44 +217,6 @@ function AdminPage() {
       setTriggerError(`请求失败: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       setTriggeringTarget(null)
-    }
-  }
-
-  const handleCheckTracked = async () => {
-    if (!adminToken || checkingTracked) return
-    setCheckingTracked(true)
-    setTrackedMsg(null)
-    try {
-      const res = await fetch('/api/admin/refresh-tracked', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${adminToken}` },
-      })
-      const data = (await res.json().catch(() => ({}))) as {
-        checked?: number
-        updated?: number
-        withNewComments?: number
-        trackedItems?: AdminItemSummary[]
-        error?: string
-      }
-      if (!res.ok) {
-        setTrackedMsg(data.error || `检测失败 (HTTP ${res.status})`)
-        return
-      }
-      if (data.trackedItems) {
-        setOverview((prev) => {
-          if (!prev) return prev
-          const next = { ...prev, trackedItems: data.trackedItems ?? prev.trackedItems }
-          if (adminToken) cachedOverview = { token: adminToken, data: next }
-          return next
-        })
-      }
-      setTrackedMsg(
-        `已完成 ${data.checked ?? 0} 篇深读检测：${data.updated ?? 0} 篇热度有变动，${data.withNewComments ?? 0} 篇有新评论可更新。`,
-      )
-    } catch (err) {
-      setTrackedMsg(`检测异常: ${err instanceof Error ? err.message : String(err)}`)
-    } finally {
-      setCheckingTracked(false)
     }
   }
 
@@ -615,21 +574,12 @@ function AdminPage() {
                     </button>
                   </div>
                   <div className="row-wrap">
+                    <span className="muted tnum" style={{ fontSize: 'var(--fs-xs)' }}>随定时同步自动检测新评论</span>
                     <Link to="/" search={{ type: 'deep' }} className="nav-btn">
                       在阅读流打开 ↗
                     </Link>
-                    <button
-                      type="button"
-                      className="act-btn"
-                      disabled={checkingTracked || !trackedItems.length}
-                      onClick={() => void handleCheckTracked()}
-                    >
-                      {checkingTracked ? '检测中…' : '检测新评论'}
-                    </button>
                   </div>
                 </div>
-
-                {trackedMsg && <div className="ok-inline adm-banner-pad">{trackedMsg}</div>}
 
                 {!visibleTracked.length ? (
                   <div className="empty-state">

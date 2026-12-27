@@ -5,6 +5,7 @@ import {
   getCollectorSettings,
   getFullCommentsByItemId,
   getInternalState,
+  getTrackedDeepItems,
   ingestBatch,
   recordSyncRun,
   updateManualJob,
@@ -22,7 +23,20 @@ export const Route = createFileRoute('/api/internal/$action')({
           return Response.json(await getInternalState(env.DB, ids))
         }
         if (params.action === 'config') {
-          return Response.json({ settings: await getCollectorSettings(env.DB) })
+          const [settings, tracked] = await Promise.all([
+            getCollectorSettings(env.DB),
+            getTrackedDeepItems(env.DB),
+          ])
+          return Response.json({
+            settings,
+            tracked_deep: tracked.map((t) => ({
+              id: t.id,
+              external_id: t.external_id,
+              score: t.score,
+              num_comments: t.num_comments,
+              full_comments_count: t.full_comments_count,
+            })),
+          })
         }
         if (params.action === 'full-comments') {
           const id = (new URL(request.url).searchParams.get('id') ?? '').trim()

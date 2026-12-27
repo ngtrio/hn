@@ -13,7 +13,13 @@ import httpx
 
 from .config import CollectorConfig
 from .extractor import extract_article
-from .hn_client import discover_candidates, fetch_comment_tree, fetch_single_item, format_comment_tree
+from .hn_client import (
+    discover_candidates,
+    fetch_comment_tree,
+    fetch_live_metrics,
+    fetch_single_item,
+    format_comment_tree,
+)
 from .llm import LlmSynthesizer, LlmUsage
 from .models import (
     ExistingItemState,
@@ -22,6 +28,7 @@ from .models import (
     InternalConfigResponse,
     InternalStateResponse,
     RawCommentNode,
+    TrackedDeepItem,
 )
 
 TriageAction = Literal["NEW", "REFRESH_COMMENTS", "METRICS_ONLY"]
@@ -91,12 +98,14 @@ async def run_collector(
         await report_job(status="running")
 
         try:
+            tracked_deep: list[TrackedDeepItem] = []
             if not dry_run:
                 try:
                     rc = await http.get(f"{cfg.ingest_api_url}/api/internal/config", headers=auth_headers, timeout=15.0)
                     if rc.status_code == 200:
                         remote_cfg = InternalConfigResponse.model_validate(rc.json())
                         cfg = cfg.with_remote_settings(remote_cfg.settings)
+                        tracked_deep = remote_cfg.tracked_deep
                 except Exception as exc:
                     logger.warning("Could not load remote collector config, using env defaults: %s", exc)
 
@@ -157,6 +166,26 @@ async def run_collector(
                         update_metrics.append({"id": cand.item_id, "score": cand.score, "num_comments": cand.num_comments, "metrics_updated_at": now_iso})
                 else:
                     work.append((action, cand, existing, full_comments))
+
+            # Auto-detect new comments & score changes for all deep-read posts outside the 48h discovery window
+            if not item_id and not dry_run and tracked_deep:
+                discovered_ids = {c.item_id for c in candidates}
+                extra_tracked = [t for t in tracked_deep if t.id not in discovered_ids]
+                if extra_tracked:
+                    live_metrics = await fetch_live_metrics(http, [t.external_id for t in extra_tracked])
+                    for t in extra_tracked:
+                        live = live_metrics.get(t.external_id)
+                        if not live:
+                            continue
+                        live_score, live_comments = live
+                        next_comments = max(live_comments, t.full_comments_count)
+                        if live_score != t.score or next_comments != t.num_comments:
+                            update_metrics.append({
+                                "id": t.id,
+                                "score": live_score,
+                                "num_comments": next_comments,
+                                "metrics_updated_at": now_iso,
+                            })
 
             logger.info("Discovered %d HN candidates (%d queued, concurrency=%d)", len(candidates), len(work), cfg.concurrency)
             api_host = urlparse(cfg.openai_base_url).netloc

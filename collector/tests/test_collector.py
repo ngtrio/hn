@@ -505,3 +505,53 @@ def test_single_item_full_comments_pipeline(monkeypatch) -> None:
     assert job_calls[0]["status"] == "running"
     assert job_calls[-1]["status"] == "done"
     assert job_calls[-1]["progress_done"] == 2
+
+
+def test_regular_sync_auto_refreshes_tracked_deep_metrics(monkeypatch) -> None:
+    posted: list[tuple[str, dict]] = []
+
+    async def fake_discover(_http, _cfg):
+        return []
+
+    async def fake_live_metrics(_http, ext_ids):
+        assert ext_ids == ["40000123"]
+        return {"40000123": (520, 310)}
+
+    async def fake_get(self, url, **_kw):
+        if url.endswith("/api/internal/config"):
+            return SimpleNamespace(
+                status_code=200,
+                json=lambda: {
+                    "settings": {},
+                    "tracked_deep": [
+                        {
+                            "id": "hn:40000123",
+                            "external_id": "40000123",
+                            "score": 480,
+                            "num_comments": 260,
+                            "full_comments_count": 260,
+                        }
+                    ],
+                },
+                raise_for_status=lambda: None,
+            )
+        raise AssertionError(f"Unexpected GET {url}")
+
+    async def fake_post(self, url, json=None, **_kw):
+        posted.append((url, json))
+        return SimpleNamespace(status_code=200, json=lambda: {"ok": True}, raise_for_status=lambda: None)
+
+    monkeypatch.setattr(collector_main.CollectorConfig, "from_env", classmethod(lambda cls: _make_config()))
+    monkeypatch.setattr(collector_main, "discover_candidates", fake_discover)
+    monkeypatch.setattr(collector_main, "fetch_live_metrics", fake_live_metrics)
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+
+    code = asyncio.run(collector_main.run_collector())
+    assert code == 0
+
+    ingest_calls = [body for url, body in posted if url.endswith("/api/internal/ingest")]
+    assert len(ingest_calls) == 1
+    assert ingest_calls[0]["update_metrics"][0]["id"] == "hn:40000123"
+    assert ingest_calls[0]["update_metrics"][0]["score"] == 520
+    assert ingest_calls[0]["update_metrics"][0]["num_comments"] == 310

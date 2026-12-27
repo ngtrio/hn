@@ -7,9 +7,7 @@ import {
   getAdminOverviewData,
   getLatestJobForItem,
   getManualJobById,
-  getTrackedDeepItems,
   saveCollectorSettings,
-  updateItemsMetrics,
   updateManualJob,
 } from '~/lib/db'
 import type { AdminOverviewResponse, CollectorSettings } from '~/lib/types'
@@ -79,66 +77,6 @@ async function dispatchGithubWorkflow(
   }
 }
 
-async function fetchLiveHnMetrics(
-  externalIds: string[],
-): Promise<Map<string, { score: number; num_comments: number }>> {
-  const result = new Map<string, { score: number; num_comments: number }>()
-  const unique = Array.from(new Set(externalIds.filter((s) => /^\d+$/.test(s))))
-  if (!unique.length) return result
-
-  // Batch lookup via Algolia search using story_<id> OR-tag groups (fast, ~1 request per 40 stories)
-  for (let i = 0; i < unique.length; i += 40) {
-    const chunk = unique.slice(i, i + 40)
-    const tags = `(${chunk.map((id) => `story_${id}`).join(',')})`
-    const url = `https://hn.algolia.com/api/v1/search?tags=${encodeURIComponent(tags)}&hitsPerPage=${chunk.length}`
-    try {
-      const res = await fetch(url, { headers: { 'User-Agent': 'hn-ngtrio-worker' } })
-      if (!res.ok) continue
-      const data = (await res.json()) as {
-        hits?: Array<{ objectID?: string; points?: number | null; num_comments?: number | null }>
-      }
-      for (const hit of data.hits ?? []) {
-        const oid = String(hit.objectID ?? '').trim()
-        if (oid && chunk.includes(oid)) {
-          result.set(oid, {
-            score: Number(hit.points ?? 0),
-            num_comments: Number(hit.num_comments ?? 0),
-          })
-        }
-      }
-    } catch {}
-  }
-
-  // Fallback for any item (e.g. poll or unindexed story) missed by search tags
-  const missing = unique.filter((id) => !result.has(id)).slice(0, 15)
-  await Promise.all(
-    missing.map(async (id) => {
-      try {
-        const res = await fetch(`https://hn.algolia.com/api/v1/items/${id}`, {
-          headers: { 'User-Agent': 'hn-ngtrio-worker' },
-        })
-        if (!res.ok) return
-        const d = (await res.json()) as { points?: number | null; children?: unknown[] }
-        const countChildren = (nodes: unknown[]): number => {
-          let total = 0
-          for (const n of nodes) {
-            if (!n || typeof n !== 'object') continue
-            const rec = n as { author?: unknown; text?: unknown; children?: unknown[] }
-            if (rec.author && rec.text) total += 1
-            if (Array.isArray(rec.children)) total += countChildren(rec.children)
-          }
-          return total
-        }
-        result.set(id, {
-          score: Number(d.points ?? 0),
-          num_comments: Array.isArray(d.children) ? countChildren(d.children) : 0,
-        })
-      } catch {}
-    }),
-  )
-  return result
-}
-
 interface TriggerPayload {
   type?: 'full_comments' | 'sync_now'
   target?: string
@@ -189,33 +127,6 @@ export const Route = createFileRoute('/api/admin/$action')({
           if (parsed.error) return parsed.error
           const settings = await saveCollectorSettings(env.DB, parsed.data)
           return Response.json({ ok: true, settings })
-        }
-
-        if (params.action === 'refresh-tracked') {
-          const authErr = verifyAdminAuth(request, env.ADMIN_TOKEN)
-          if (authErr) return authErr
-          const tracked = await getTrackedDeepItems(env.DB)
-          const live = await fetchLiveHnMetrics(tracked.map((t) => t.external_id))
-          const nowIso = new Date().toISOString()
-          const updates: Array<{ id: string; score: number; num_comments: number; metrics_updated_at: string }> = []
-          for (const item of tracked) {
-            const m = live.get(item.external_id)
-            if (!m) continue
-            const nextComments = Math.max(m.num_comments, item.full_comments_count)
-            if (m.score !== item.score || nextComments !== item.num_comments) {
-              updates.push({ id: item.id, score: m.score, num_comments: nextComments, metrics_updated_at: nowIso })
-            }
-          }
-          await updateItemsMetrics(env.DB, updates)
-          const freshTracked = await getTrackedDeepItems(env.DB)
-          const withNewComments = freshTracked.filter((t) => t.num_comments > t.full_comments_count).length
-          return Response.json({
-            ok: true,
-            checked: tracked.length,
-            updated: updates.length,
-            withNewComments,
-            trackedItems: freshTracked,
-          })
         }
 
         if (params.action === 'trigger') {

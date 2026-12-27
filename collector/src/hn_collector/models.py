@@ -112,5 +112,14 @@ class InternalStateResponse(BaseModel):
     items: dict[str, ExistingItemState] = Field(default_factory=dict)
 
 
+class TrackedDeepItem(BaseModel):
+    id: str
+    external_id: str
+    score: int
+    num_comments: int
+    full_comments_count: int = 0
+
+
 class InternalConfigResponse(BaseModel):
     settings: dict[str, int | float] = Field(default_factory=dict)
+    tracked_deep: list[TrackedDeepItem] = Field(default_factory=list)

@@ -14,6 +14,7 @@ from .models import HnCandidate, HnType, RawCommentNode
 
 logger = logging.getLogger(__name__)
 ALGOLIA_SEARCH = "https://hn.algolia.com/api/v1/search_by_date"
+ALGOLIA_SEARCH_QUERY = "https://hn.algolia.com/api/v1/search"
 ALGOLIA_ITEM = "https://hn.algolia.com/api/v1/items/{}"
 SKIP_TEXTS = {"[deleted]", "[dead]", "[flagged]"}
 
@@ -136,6 +137,46 @@ def _count_valid_comments(nodes: list[RawCommentNode]) -> int:
             total += 1
         total += _count_valid_comments(n.children)
     return total
+
+
+async def fetch_live_metrics(
+    client: httpx.AsyncClient, external_ids: list[str]
+) -> dict[str, tuple[int, int]]:
+    """Batch-fetch live (score, num_comments) from Algolia for tracked HN items."""
+    unique = list(dict.fromkeys(oid.strip() for oid in external_ids if oid.strip().isdigit()))
+    out: dict[str, tuple[int, int]] = {}
+    if not unique:
+        return out
+
+    for i in range(0, len(unique), 40):
+        chunk = unique[i : i + 40]
+        tags = "(" + ",".join(f"story_{oid}" for oid in chunk) + ")"
+        try:
+            r = await client.get(
+                ALGOLIA_SEARCH_QUERY,
+                params={"tags": tags, "hitsPerPage": len(chunk)},
+                timeout=15.0,
+            )
+            r.raise_for_status()
+            for hit in r.json().get("hits", []):
+                oid = str(hit.get("objectID") or "").strip()
+                if oid in chunk:
+                    out[oid] = (int(hit.get("points") or 0), int(hit.get("num_comments") or 0))
+        except Exception as exc:
+            logger.warning("Algolia tracked metrics batch failed: %s", exc)
+
+    missing = [oid for oid in unique if oid not in out][:20]
+    for oid in missing:
+        try:
+            r = await client.get(ALGOLIA_ITEM.format(oid), timeout=15.0)
+            r.raise_for_status()
+            d = r.json() or {}
+            roots = [n for c in (d.get("children") or []) if (n := _parse_comment(c)) is not None]
+            out[oid] = (int(d.get("points") or 0), _count_valid_comments(roots))
+        except Exception as exc:
+            logger.warning("Algolia fallback metrics failed for %s: %s", oid, exc)
+
+    return out
 
 
 async def fetch_comment_tree(client: httpx.AsyncClient, external_id: str) -> tuple[str | None, list[RawCommentNode]]:

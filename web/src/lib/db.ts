@@ -450,21 +450,6 @@ export async function getTrackedDeepItems(db: D1Database): Promise<AdminItemSumm
   return (res.results ?? []) as AdminItemSummary[]
 }
 
-export async function updateItemsMetrics(
-  db: D1Database,
-  updates: Array<{ id: string; score: number; num_comments: number; metrics_updated_at: string }>,
-): Promise<number> {
-  if (!updates.length) return 0
-  await db.batch(
-    updates.map((u) =>
-      db
-        .prepare('UPDATE items SET score=?, num_comments=?, metrics_updated_at=? WHERE id=?')
-        .bind(u.score, u.num_comments, u.metrics_updated_at, u.id),
-    ),
-  )
-  return updates.length
-}
-
 export async function getAdminOverviewData(db: D1Database): Promise<{
   settings: CollectorSettings
   jobs: ManualJobRecord[]
