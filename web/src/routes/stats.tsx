@@ -395,7 +395,7 @@ function StatsPage() {
           <div className="st-col">
             <section>
               <div className="st-sec">
-                <span className="st-sec-t">01 · 核心指标脉搏 ({winLabel})</span>
+                <span className="st-sec-t">01 · 核心指标 ({winLabel})</span>
                 <span className="st-sec-m">
                   {prevShort} · {winLabel} 日走势
                 </span>
@@ -438,15 +438,15 @@ function StatsPage() {
                   <span className="st-legend-items">
                     <span className="st-leg">
                       <span className="st-leg-box in" />
-                      柱(灰)=输入Token
+                      输入 Token
                     </span>
                     <span className="st-leg">
                       <span className="st-leg-box out" />
-                      柱(橙)=输出Token
+                      输出 Token
                     </span>
                     <span className="st-leg">
                       <span className="st-leg-line" />
-                      折线=新增篇数
+                      新增篇数
                     </span>
                   </span>
                   {pinnedDayKey ? (
@@ -454,7 +454,7 @@ function StatsPage() {
                       筛选 {pinnedDayKey.slice(5)} ✕
                     </button>
                   ) : (
-                    <span>点击柱子筛右栏</span>
+                    <span>点击按日筛选</span>
                   )}
                 </div>
               )}
