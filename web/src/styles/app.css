@@ -92,7 +92,7 @@ time.tip { cursor: default; }
 .nav-menu-item:hover, .pop-item:hover { background: var(--sheet-hover); color: var(--ink); }
 .nav-menu-meta { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: var(--fs-xs); color: var(--ink-3); }
 .nav-menu-div { height: 1px; background: var(--line-soft); margin: 4px 0; }
-.show-sm { display: none; }
+.show-sm, .show-sm-flex { display: none; }
 .pop-item { gap: 4px; border-radius: 3px; }
 .pop-item.active { background: var(--accent-soft); color: var(--accent); font-weight: 650; }
 
@@ -470,6 +470,7 @@ time.tip { cursor: default; }
   .thread-body { margin-left: 12px; }
   .hide-sm { display: none !important; }
   .show-sm { display: block; }
+  .show-sm-flex { display: inline-flex; }
 }
 @media (max-width: 480px) {
   .mast-inner { padding: 0 12px; gap: 8px; }
