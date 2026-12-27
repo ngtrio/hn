@@ -41,7 +41,7 @@ export async function serveFeedResponse(
   const url = new URL(request.url)
   const t = url.searchParams.get('type')
   const { items } = await listItems(db, {
-    type: t === 'show_hn' || t === 'ask_hn' ? t : 'all',
+    type: t === 'show_hn' || t === 'ask_hn' || t === 'deep' ? t : 'all',
     cat: url.searchParams.get('cat') ?? undefined,
     tag: url.searchParams.get('tag') ?? undefined,
     limit: 50,

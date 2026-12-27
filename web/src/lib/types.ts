@@ -1,6 +1,7 @@
 import type { CategoryId, Stance } from './categories'
 
 export type HnType = 'story' | 'show_hn' | 'ask_hn' | 'poll'
+export type ChannelFilter = 'all' | 'show_hn' | 'ask_hn' | 'deep'
 export type ExtractionStatus = 'html' | 'github' | 'pdf' | 'hn_text' | 'restricted'
 export type SortMode = 'latest' | 'score' | 'comments'
 
@@ -25,10 +26,9 @@ export interface FeedItem {
 }
 
 export interface FeedQuery {
-  type?: 'all' | 'show_hn' | 'ask_hn'
+  type?: ChannelFilter
   cat?: string
   tag?: string
-  deep?: boolean
   sort?: SortMode
   date?: string
   cursor?: string

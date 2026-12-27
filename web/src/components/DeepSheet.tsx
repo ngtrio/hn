@@ -11,6 +11,7 @@ interface DeepSheetProps {
   item: FeedItem | null
   activeTag?: string | null
   isRead: boolean
+  hideReadToggle?: boolean
   showEn: boolean
   standalone?: boolean
   onToggleRead: (item: FeedItem) => void
@@ -80,7 +81,7 @@ function CommentNode({
 }
 
 export function DeepSheet({
-  item, activeTag, isRead, showEn, standalone = false,
+  item, activeTag, isRead, hideReadToggle = false, showEn, standalone = false,
   onToggleRead, onToggleShowEn, onSelectTag, onMobileBack, onItemUpdated,
 }: DeepSheetProps) {
   const scrollRef = useRef<HTMLElement>(null)
@@ -366,9 +367,11 @@ export function DeepSheet({
             <button type="button" className={`act-btn ${copied ? 'active' : ''}`} onClick={copyPermalink}>
               {copied ? '已复制' : '链接'}
             </button>
-            <button type="button" className="act-btn" onClick={() => onToggleRead(item)}>
-              {isRead ? '标未读' : '标已读'}
-            </button>
+            {!hideReadToggle && (
+              <button type="button" className="act-btn" onClick={() => onToggleRead(item)}>
+                {isRead ? '标未读' : '标已读'}
+              </button>
+            )}
             {!standalone && (
               <Link to="/post/$id" params={{ id: item.id }} className="act-btn">独立页</Link>
             )}

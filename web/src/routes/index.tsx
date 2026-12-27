@@ -5,32 +5,39 @@ import { Masthead } from '~/components/Masthead'
 import { WireList } from '~/components/WireList'
 import { useReaderState } from '~/lib/local-state'
 import { fetchFeedList } from '~/lib/server-fns'
-import type { FeedItem, FeedListResult, SortMode } from '~/lib/types'
+import type { ChannelFilter, FeedItem, FeedListResult, SortMode } from '~/lib/types'
 
 const PAGE_SIZE = 40
 
 interface HomeSearchParams {
-  type?: 'all' | 'show_hn' | 'ask_hn'
+  type?: ChannelFilter
   cat?: string
   tag?: string
-  deep?: boolean
   sort?: SortMode
   date?: string
   post?: string
 }
 
 export const Route = createFileRoute('/')({
-  validateSearch: (s: Record<string, unknown>): HomeSearchParams => ({
-    type: s.type === 'show_hn' || s.type === 'ask_hn' ? s.type : undefined,
-    cat: typeof s.cat === 'string' && s.cat !== 'all' ? s.cat : undefined,
-    tag: typeof s.tag === 'string' && s.tag.trim() ? s.tag.trim() : undefined,
-    deep: s.deep === true || s.deep === '1' || s.deep === 'true' ? true : undefined,
-    sort: s.sort === 'score' || s.sort === 'comments' || s.sort === 'latest' ? s.sort : undefined,
-    date: typeof s.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.date) ? s.date : undefined,
-    post: typeof s.post === 'string' && s.post.trim() ? s.post.trim() : undefined,
-  }),
+  validateSearch: (s: Record<string, unknown>): HomeSearchParams => {
+    const legacyDeep = s.deep === true || s.deep === '1' || s.deep === 'true'
+    const type: ChannelFilter | undefined =
+      s.type === 'show_hn' || s.type === 'ask_hn' || s.type === 'deep'
+        ? s.type
+        : legacyDeep
+          ? 'deep'
+          : undefined
+    return {
+      type,
+      cat: typeof s.cat === 'string' && s.cat !== 'all' ? s.cat : undefined,
+      tag: typeof s.tag === 'string' && s.tag.trim() ? s.tag.trim() : undefined,
+      sort: s.sort === 'score' || s.sort === 'comments' || s.sort === 'latest' ? s.sort : undefined,
+      date: typeof s.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.date) ? s.date : undefined,
+      post: typeof s.post === 'string' && s.post.trim() ? s.post.trim() : undefined,
+    }
+  },
   loaderDeps: ({ search }) => ({
-    type: search.type, cat: search.cat, tag: search.tag, deep: search.deep, sort: search.sort, date: search.date,
+    type: search.type, cat: search.cat, tag: search.tag, sort: search.sort, date: search.date,
   }),
   loader: ({ deps }) => fetchFeedList({ data: { ...deps, type: deps.type ?? 'all', sort: deps.sort ?? 'latest', limit: PAGE_SIZE } }),
   component: HomeReader,
@@ -72,9 +79,10 @@ function HomeReader() {
     if (search.post) setSelectedId(search.post)
   }, [search.post])
 
+  const isDeep = search.type === 'deep'
   const visibleItems = useMemo(
-    () => allItems.filter((i) => !prefs.hideRead || !readIds.has(i.id) || i.id === selectedId),
-    [allItems, prefs.hideRead, readIds, selectedId],
+    () => (isDeep ? allItems : allItems.filter((i) => !prefs.hideRead || !readIds.has(i.id) || i.id === selectedId)),
+    [allItems, isDeep, prefs.hideRead, readIds, selectedId],
   )
   const activeItem = useMemo(
     () => (visibleItems.length ? visibleItems.find((i) => i.id === selectedId) ?? visibleItems[0] : null),
@@ -92,7 +100,6 @@ function HomeReader() {
           type: search.type ?? 'all',
           cat: search.cat,
           tag: search.tag,
-          deep: search.deep,
           sort: search.sort ?? 'latest',
           date: search.date,
           cursor: nextCursor,
@@ -111,7 +118,7 @@ function HomeReader() {
     } finally {
       if (seq === loadSeqRef.current) setLoadingMore(false)
     }
-  }, [data, loadingMore, nextCursor, search.cat, search.date, search.deep, search.sort, search.tag, search.type])
+  }, [data, loadingMore, nextCursor, search.cat, search.date, search.sort, search.tag, search.type])
 
   const patchSearch = (patch: Partial<HomeSearchParams>) => navigate({ search: (prev) => ({ ...prev, ...patch }) })
 
@@ -119,11 +126,11 @@ function HomeReader() {
     (item: FeedItem, scrollIntoView = false) => {
       setSelectedId(item.id)
       setMobileReading(true)
-      markRead(item.id)
+      if (!isDeep) markRead(item.id)
       if (scrollIntoView) setScrollSignal((p) => ({ id: item.id, seq: (p?.seq ?? 0) + 1 }))
       navigate({ search: (prev) => ({ ...prev, post: item.id }), replace: true })
     },
-    [markRead, navigate],
+    [isDeep, markRead, navigate],
   )
 
   const resetAll = () => {
@@ -146,13 +153,13 @@ function HomeReader() {
         }
         const next = visibleItems[Math.max(0, Math.min(visibleItems.length - 1, curIdx + (e.key === 'j' ? 1 : -1)))]
         if (next) selectItem(next, true)
-      } else if (e.key === 'u' && activeItem) toggleRead(activeItem)
+      } else if (e.key === 'u' && activeItem && !isDeep) toggleRead(activeItem)
       else if (e.key === 'o' && activeItem?.url) window.open(activeItem.url, '_blank', 'noopener,noreferrer')
       else if (e.key === 'c' && activeItem) window.open(activeItem.discussion_url, '_blank', 'noopener,noreferrer')
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [visibleItems, activeItem, selectItem, toggleRead, nextCursor, loadingMore, loadMore])
+  }, [visibleItems, activeItem, isDeep, selectItem, toggleRead, nextCursor, loadingMore, loadMore])
 
   return (
     <div className="shell-c2c">
@@ -171,6 +178,7 @@ function HomeReader() {
             selectedId={activeItem?.id ?? null}
             scrollSignal={scrollSignal}
             filter={search}
+            isDeep={isDeep}
             prefs={prefs}
             readIds={readIds}
             hasMore={Boolean(nextCursor)}
@@ -186,6 +194,7 @@ function HomeReader() {
             item={activeItem}
             activeTag={search.tag ?? null}
             isRead={activeItem ? readIds.has(activeItem.id) : false}
+            hideReadToggle={isDeep}
             showEn={prefs.showEn}
             onToggleRead={toggleRead}
             onToggleShowEn={() => updatePrefs({ showEn: !prefs.showEn })}

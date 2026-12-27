@@ -13,21 +13,22 @@ interface WireListProps {
   items: FeedItem[]
   selectedId: string | null
   scrollSignal: { id: string; seq: number } | null
-  filter: { cat?: string; tag?: string; deep?: boolean; sort?: SortMode }
+  filter: { cat?: string; tag?: string; sort?: SortMode }
+  isDeep?: boolean
   prefs: Pick<ReaderPrefs, 'hideRead' | 'wireDensity'>
   readIds: Set<string>
   hasMore: boolean
   loadingMore: boolean
   loadMoreError: boolean
   onSelect: (item: FeedItem) => void
-  onFilter: (patch: { cat?: string; tag?: string; deep?: boolean; sort?: SortMode; post?: string }) => void
+  onFilter: (patch: { cat?: string; tag?: string; sort?: SortMode; post?: string }) => void
   onUpdatePrefs: (patch: Partial<ReaderPrefs>) => void
   onLoadMore: () => void
   onResetFilters: () => void
 }
 
 export function WireList({
-  items, selectedId, scrollSignal, filter, prefs, readIds, hasMore, loadingMore, loadMoreError,
+  items, selectedId, scrollSignal, filter, isDeep = false, prefs, readIds, hasMore, loadingMore, loadMoreError,
   onSelect, onFilter, onUpdatePrefs, onLoadMore, onResetFilters,
 }: WireListProps) {
   const listRef = useRef<HTMLElement>(null)
@@ -55,7 +56,9 @@ export function WireList({
 
   const groups: Array<{ label: string; rows: FeedItem[] }> = []
   if (items.length) {
-    if (sort === 'latest') {
+    if (isDeep && sort === 'latest') {
+      groups.push({ label: '深读追踪', rows: items })
+    } else if (sort === 'latest') {
       const byDate = new Map<string, FeedItem[]>()
       for (const item of items) {
         const arr = byDate.get(item.ingested_date) ?? []
@@ -86,18 +89,11 @@ export function WireList({
               <CloseIcon />
             </button>
           )}
-          <button type="button" className={`wire-unread ${prefs.hideRead ? 'active' : ''}`} aria-pressed={prefs.hideRead} onClick={() => onUpdatePrefs({ hideRead: !prefs.hideRead })}>
-            {prefs.hideRead && <span className="dot-ind" />}<span>未读</span>
-          </button>
-          <button
-            type="button"
-            className={`wire-unread ${filter.deep ? 'active' : ''}`}
-            aria-pressed={Boolean(filter.deep)}
-            title="仅看已翻译完整评论的深读文章"
-            onClick={() => onFilter({ deep: filter.deep ? undefined : true, post: undefined })}
-          >
-            {filter.deep && <span className="dot-ind" />}<span>深读</span>
-          </button>
+          {!isDeep && (
+            <button type="button" className={`wire-unread ${prefs.hideRead ? 'active' : ''}`} aria-pressed={prefs.hideRead} onClick={() => onUpdatePrefs({ hideRead: !prefs.hideRead })}>
+              {prefs.hideRead && <span className="dot-ind" />}<span>未读</span>
+            </button>
+          )}
           {filter.tag && (
             <button type="button" className="nav-btn active xs ellipsis" onClick={() => onFilter({ tag: undefined, post: undefined })}>
               #{filter.tag} ×
@@ -150,7 +146,13 @@ export function WireList({
       <aside className="wire-col no-scroll" ref={listRef}>
         {!items.length ? (
           <div className="empty-state">
-            <div>{prefs.hideRead && hasMore ? '已加载的电讯条目均已读完' : '暂无匹配的电讯条目'}</div>
+            <div>
+              {isDeep
+                ? '暂无深读文章，可在文章讨论区点击「开启深读」加入'
+                : prefs.hideRead && hasMore
+                  ? '已加载的电讯条目均已读完'
+                  : '暂无匹配的电讯条目'}
+            </div>
             <div className="empty-actions">
               {hasMore && (
                 <button type="button" className="act-btn" disabled={loadingMore} onClick={onLoadMore}>
@@ -169,7 +171,7 @@ export function WireList({
                   <div
                     key={item.id}
                     data-row-id={item.id}
-                    className={`wire-row ${selectedId === item.id ? 'selected' : ''} ${readIds.has(item.id) ? 'read' : ''}`}
+                    className={`wire-row ${selectedId === item.id ? 'selected' : ''} ${!isDeep && readIds.has(item.id) ? 'read' : ''}`}
                     onClick={() => onSelect(item)}
                   >
                     <div className="wr-head">
@@ -183,7 +185,7 @@ export function WireList({
                           <span className="wr-cat">{getCategoryShortLabel(item.category)}</span>
                           {item.hn_type === 'show_hn' && <span className="wr-badge">SHOW</span>}
                           {item.hn_type === 'ask_hn' && <span className="wr-badge">ASK</span>}
-                          {item.full_comments_count > 0 && <span className="wr-badge">深读</span>}
+                          {!isDeep && item.full_comments_count > 0 && <span className="wr-badge">深读</span>}
                           {item.full_comments_count > 0 && item.num_comments > item.full_comments_count && (
                             <span className="wr-new">+{item.num_comments - item.full_comments_count} 新评</span>
                           )}

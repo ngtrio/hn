@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { useDismiss } from '~/lib/local-state'
+import type { ChannelFilter } from '~/lib/types'
 import { MoonIcon, RssIcon, SunIcon } from './icons'
 
 function MastheadShell({
@@ -115,16 +116,17 @@ export function Masthead({
   onToggleTheme,
   onResetAll,
 }: {
-  hnType: 'all' | 'show_hn' | 'ask_hn'
+  hnType: ChannelFilter
   theme: 'light' | 'dark'
-  onSelectType: (type: 'all' | 'show_hn' | 'ask_hn') => void
+  onSelectType: (type: ChannelFilter) => void
   onToggleTheme: () => void
   onResetAll: () => void
 }) {
-  const channels: Array<{ val: 'all' | 'show_hn' | 'ask_hn'; label: string; suffix?: string }> = [
+  const channels: Array<{ val: ChannelFilter; label: string; suffix?: string }> = [
     { val: 'all', label: '全部' },
     { val: 'show_hn', label: 'Show', suffix: ' HN' },
     { val: 'ask_hn', label: 'Ask', suffix: ' HN' },
+    { val: 'deep', label: '深读' },
   ]
 
   return (

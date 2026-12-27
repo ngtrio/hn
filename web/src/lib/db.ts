@@ -56,16 +56,25 @@ interface DecodedCursor {
   id: string
 }
 
-function encodeCursor(sort: SortMode, item: FeedItem): string {
-  const v = sort === 'score' ? item.score : sort === 'comments' ? item.num_comments : item.ingested_at
-  return JSON.stringify({ s: sort, v, p: item.published_at, id: item.id })
+function encodeCursor(sort: SortMode, item: FeedItem, deepLatest: boolean): string {
+  const key = deepLatest ? 'deep_latest' : sort
+  const v =
+    sort === 'score'
+      ? item.score
+      : sort === 'comments'
+        ? item.num_comments
+        : deepLatest
+          ? (item.full_comments_updated_at ?? item.ingested_at)
+          : item.ingested_at
+  return JSON.stringify({ s: key, v, p: item.published_at, id: item.id })
 }
 
-function decodeCursor(raw: string | undefined, sort: SortMode): DecodedCursor | null {
+function decodeCursor(raw: string | undefined, sort: SortMode, deepLatest: boolean): DecodedCursor | null {
   if (!raw) return null
+  const expectedKey = deepLatest ? 'deep_latest' : sort
   try {
     const obj = JSON.parse(raw) as Record<string, unknown>
-    if (obj.s !== sort || typeof obj.p !== 'string' || !obj.p || typeof obj.id !== 'string' || !obj.id) return null
+    if (obj.s !== expectedKey || typeof obj.p !== 'string' || !obj.p || typeof obj.id !== 'string' || !obj.id) return null
     if (sort === 'score' || sort === 'comments') {
       if (typeof obj.v !== 'number' || !Number.isFinite(obj.v)) return null
       return { v: obj.v, p: obj.p, id: obj.id }
@@ -78,8 +87,17 @@ function decodeCursor(raw: string | undefined, sort: SortMode): DecodedCursor | 
 }
 
 export async function listItems(db: D1Database, query: FeedQuery = {}): Promise<FeedListResult> {
+  const isDeep = query.type === 'deep'
   const sort: SortMode = query.sort === 'score' || query.sort === 'comments' ? query.sort : 'latest'
-  const sortCol = sort === 'score' ? 'score' : sort === 'comments' ? 'num_comments' : 'ingested_at'
+  const deepLatest = isDeep && sort === 'latest'
+  const sortCol =
+    sort === 'score'
+      ? 'score'
+      : sort === 'comments'
+        ? 'num_comments'
+        : deepLatest
+          ? 'full_comments_updated_at'
+          : 'ingested_at'
   const tag = query.tag?.trim().toLowerCase()
 
   const where: string[] = []
@@ -91,11 +109,11 @@ export async function listItems(db: D1Database, query: FeedQuery = {}): Promise<
     bindings.push(tag)
   }
   if (query.type === 'show_hn' || query.type === 'ask_hn') { where.push('i.hn_type = ?'); bindings.push(query.type) }
+  if (isDeep) { where.push('i.full_comments_count > 0') }
   if (query.cat && query.cat !== 'all' && isCategoryId(query.cat)) { where.push('i.category = ?'); bindings.push(query.cat) }
-  if (query.deep) { where.push('i.full_comments_count > 0') }
   if (query.date && /^\d{4}-\d{2}-\d{2}$/.test(query.date)) { where.push('i.ingested_date = ?'); bindings.push(query.date) }
 
-  const cur = decodeCursor(query.cursor, sort)
+  const cur = decodeCursor(query.cursor, sort, deepLatest)
   if (cur) {
     where.push(`(i.${sortCol}, i.published_at, i.id) < (?, ?, ?)`)
     bindings.push(cur.v, cur.p, cur.id)
@@ -113,7 +131,7 @@ export async function listItems(db: D1Database, query: FeedQuery = {}): Promise<
   const rows = res.results ?? []
   const hasMore = rows.length > limit
   const items = (hasMore ? rows.slice(0, limit) : rows).map(hydrateItem)
-  const nextCursor = hasMore && items.length ? encodeCursor(sort, items[items.length - 1]) : null
+  const nextCursor = hasMore && items.length ? encodeCursor(sort, items[items.length - 1], deepLatest) : null
 
   return { items, nextCursor }
 }

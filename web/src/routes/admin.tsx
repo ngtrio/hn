@@ -64,9 +64,11 @@ function calcProgressPct(done: number, total: number): number {
   return Math.max(0, Math.min(100, Math.round((done / total) * 100)))
 }
 
+let cachedOverview: { token: string; data: AdminOverviewResponse } | null = null
+
 function AdminPage() {
   const { prefs, toggleTheme } = useReaderState()
-  const [adminToken, setAdminToken] = useAdminToken()
+  const [adminToken, setAdminToken, authReady] = useAdminToken()
 
   const [activeTab, setActiveTab] = useState<AdminTab>('tracked')
   const [recentQuery, setRecentQuery] = useState('')
@@ -76,7 +78,9 @@ function AdminPage() {
   const [authLoading, setAuthLoading] = useState(false)
   const [authError, setAuthError] = useState<string | null>(null)
 
-  const [overview, setOverview] = useState<AdminOverviewResponse | null>(null)
+  const initialOverview =
+    authReady && adminToken && cachedOverview?.token === adminToken ? cachedOverview.data : null
+  const [overview, setOverview] = useState<AdminOverviewResponse | null>(initialOverview)
   const [loadingOverview, setLoadingOverview] = useState(false)
 
   const [targetInput, setTargetInput] = useState('')
@@ -87,7 +91,9 @@ function AdminPage() {
   const [checkingTracked, setCheckingTracked] = useState(false)
   const [trackedMsg, setTrackedMsg] = useState<string | null>(null)
 
-  const [settingsForm, setSettingsForm] = useState<CollectorSettings>(DEFAULT_COLLECTOR_SETTINGS)
+  const [settingsForm, setSettingsForm] = useState<CollectorSettings>(
+    () => initialOverview?.settings ?? DEFAULT_COLLECTOR_SETTINGS,
+  )
   const [settingsDirty, setSettingsDirty] = useState(false)
   const [savingSettings, setSavingSettings] = useState(false)
   const [settingsMsg, setSettingsMsg] = useState<string | null>(null)
@@ -102,6 +108,7 @@ function AdminPage() {
         if (res.status === 401 || res.status === 503) {
           const payload = (await res.json().catch(() => ({}))) as { error?: string }
           if (res.status === 401) {
+            cachedOverview = null
             setAdminToken(null)
             setOverview(null)
             setAuthError('口令验证未通过，请确认后重新输入。')
@@ -115,6 +122,7 @@ function AdminPage() {
           return false
         }
         const data = (await res.json()) as AdminOverviewResponse
+        cachedOverview = { token: tok, data }
         setOverview(data)
         if (opts?.syncForm || !settingsDirty) {
           setSettingsForm(data.settings)
@@ -132,12 +140,17 @@ function AdminPage() {
   )
 
   useEffect(() => {
+    if (!authReady) return
     if (adminToken) {
+      if (cachedOverview?.token === adminToken) {
+        setOverview(cachedOverview.data)
+      }
       void loadOverview(adminToken, { syncForm: true })
     } else {
+      cachedOverview = null
       setOverview(null)
     }
-  }, [adminToken])
+  }, [authReady, adminToken])
 
   const activeJobs = useMemo(
     () => (overview?.jobs ?? []).filter((j) => j.status === 'queued' || j.status === 'running'),
@@ -231,7 +244,12 @@ function AdminPage() {
         return
       }
       if (data.trackedItems) {
-        setOverview((prev) => (prev ? { ...prev, trackedItems: data.trackedItems ?? prev.trackedItems } : prev))
+        setOverview((prev) => {
+          if (!prev) return prev
+          const next = { ...prev, trackedItems: data.trackedItems ?? prev.trackedItems }
+          if (adminToken) cachedOverview = { token: adminToken, data: next }
+          return next
+        })
       }
       setTrackedMsg(
         `已完成 ${data.checked ?? 0} 篇深读检测：${data.updated ?? 0} 篇热度有变动，${data.withNewComments ?? 0} 篇有新评论可更新。`,
@@ -345,7 +363,41 @@ function AdminPage() {
       />
 
       <div className="c2c-single">
-        {!adminToken || !overview ? (
+        {!authReady || (adminToken && !overview && !authError) ? (
+          <div className="empty-state tnum">正在加载控制台…</div>
+        ) : adminToken && !overview && authError ? (
+          <div className="adm-auth-wrap">
+            <div className="adm-auth-card">
+              <div className="adm-eyebrow tnum">
+                <span className="adm-dot warn" />
+                <span>LOAD ERROR</span>
+              </div>
+              <h1 className="sheet-h1">控制台加载失败</h1>
+              <div className="warn-inline adm-mt-sm">{authError}</div>
+              <div className="row-wrap adm-mt-sm">
+                <button
+                  type="button"
+                  className="act-primary"
+                  disabled={loadingOverview}
+                  onClick={() => void loadOverview(adminToken, { syncForm: true })}
+                >
+                  {loadingOverview ? '重试中…' : '重试加载'}
+                </button>
+                <button
+                  type="button"
+                  className="act-btn"
+                  onClick={() => {
+                    cachedOverview = null
+                    setAdminToken(null)
+                    setAuthError(null)
+                  }}
+                >
+                  重新输入口令
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : !adminToken || !overview ? (
           <div className="adm-auth-wrap">
             <form className="adm-auth-card" onSubmit={(e) => void handleLogin(e)}>
               <div className="adm-eyebrow tnum">
@@ -408,6 +460,7 @@ function AdminPage() {
                   type="button"
                   className="nav-btn"
                   onClick={() => {
+                    cachedOverview = null
                     setAdminToken(null)
                     setOverview(null)
                   }}
@@ -562,7 +615,7 @@ function AdminPage() {
                     </button>
                   </div>
                   <div className="row-wrap">
-                    <Link to="/" search={{ deep: true }} className="nav-btn">
+                    <Link to="/" search={{ type: 'deep' }} className="nav-btn">
                       在阅读流打开 ↗
                     </Link>
                     <button

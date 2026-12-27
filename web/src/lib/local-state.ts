@@ -51,11 +51,18 @@ export function writeStoredAdminToken(token: string | null): void {
   } catch {}
 }
 
-export function useAdminToken(): [string | null, (token: string | null) => void] {
-  const [token, setTokenState] = useState<string | null>(null)
+let adminHydrated = false
+
+export function useAdminToken(): [string | null, (token: string | null) => void, boolean] {
+  const [token, setTokenState] = useState<string | null>(() => (adminHydrated ? readStoredAdminToken() : null))
+  const [ready, setReady] = useState<boolean>(() => adminHydrated)
 
   useEffect(() => {
-    const sync = () => setTokenState(readStoredAdminToken())
+    adminHydrated = true
+    const sync = () => {
+      setTokenState(readStoredAdminToken())
+      setReady(true)
+    }
     sync()
     window.addEventListener(ADMIN_AUTH_EVENT, sync)
     window.addEventListener('storage', sync)
@@ -69,9 +76,10 @@ export function useAdminToken(): [string | null, (token: string | null) => void]
     const clean = next?.trim() || null
     writeStoredAdminToken(clean)
     setTokenState(clean)
+    setReady(true)
   }, [])
 
-  return [token, setToken]
+  return [token, setToken, ready]
 }
 
 function persistReadIds(set: Set<string>): void {
