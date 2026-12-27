@@ -422,7 +422,7 @@ async def run_single_deep_read(
         await synth.client.close()
 
     await api.post("/api/internal/ingest", payload, timeout=45.0)
-    msg = f"已完成深读完整评论翻译（共 {full_count} 条）" if full_comments else f"已刷新条目 {cand.item_id}"
+    msg = f"已完成全文翻译（共 {full_count} 条评论）" if full_comments else f"已刷新条目 {cand.item_id}"
     await api.report_job(status="done", message=msg)
 
     logger.info(

@@ -20,6 +20,8 @@ const Svg = ({
   </svg>
 )
 
+export const LockIcon = () => <Svg size={16} round><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></Svg>
+export const ArrowRightIcon = () => <Svg size={14} sw={1.8} round><path d="M5 12h14M13 6l6 6-6 6" /></Svg>
 export const ArrowUpRightIcon = () => <Svg size={11} sw={2} round><path d="M7 17 17 7M8 7h9v9" /></Svg>
 export const ExternalLinkIcon = () => <Svg size={13.5} round><path d="M15 3h6v6" /><path d="M10 14 21 3" /><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /></Svg>
 export const CommentIcon = () => <Svg size={13.5} round><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" /></Svg>

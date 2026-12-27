@@ -202,30 +202,30 @@ export function DeepSheet({
       if (!ok) {
         setTriggerNotice({
           kind: 'err',
-          text: status === 401 ? '管理口令无效或已过期，请前往 /admin 重新登录。' : data.error || `触发失败 (HTTP ${status})`,
+          text: status === 401 ? '验证已失效，请前往管理后台重新验证。' : data.error || `触发失败（HTTP ${status}）`,
         })
         return
       }
       setTriggerNotice({
         kind: 'ok',
         text: data.deduplicated
-          ? `任务 #${data.job?.id} 已在队列中，稍后刷新查看。`
-          : `已下发深读任务 #${data.job?.id}，约 1 分钟后刷新查看。`,
+          ? `任务 #${data.job?.id} 正在处理中，稍后刷新查看。`
+          : `已提交深读任务 #${data.job?.id}，约 1 分钟后刷新查看。`,
       })
     } catch (err) {
-      setTriggerNotice({ kind: 'err', text: `网络请求失败: ${err instanceof Error ? err.message : String(err)}` })
+      setTriggerNotice({ kind: 'err', text: `网络请求失败：${err instanceof Error ? err.message : String(err)}` })
     } finally {
       setTriggerBusy(false)
     }
   }
 
   const adminMenuLabel = triggerBusy
-    ? '深读任务提交中…'
+    ? '提交中…'
     : hasFull && newCommentsDelta > 0
       ? `更新深读 (+${newCommentsDelta})`
       : hasFull
-        ? '刷新深读快照'
-        : '开启深读抓取'
+        ? '刷新深读'
+        : '抓取深读'
   const displayedFullCount = item.full_comments_count || fullThreads.reduce((s, n) => s + countNodes(n), 0)
 
   const copyPermalink = () => {
@@ -249,9 +249,7 @@ export function DeepSheet({
     <div className={`sheet-bar ${standalone ? 'sticky' : ''}`}>
       <div className="sheet-bar-left">
         {onMobileBack && <button type="button" className="sheet-mobile-back" onClick={onMobileBack}>← 返回</button>}
-        {pastTitle
-          ? <span className="sheet-mini-title ellipsis">{item.title_zh}</span>
-          : <span className={`sheet-crumb ellipsis ${onMobileBack ? 'hide-xs' : ''}`}>{getCategoryShortLabel(item.category)} · {item.domain || 'news.ycombinator.com'}</span>}
+        {pastTitle && <span className="sheet-mini-title ellipsis">{item.title_zh}</span>}
       </div>
       <div className="sheet-bar-right">
         {item.url && (
@@ -404,7 +402,7 @@ export function DeepSheet({
             {triggerNotice.kind === 'ok' && (
               <>
                 {' '}
-                <Link to="/admin" className="deep-meta-act">前往 /admin 查看 ↗</Link>
+                <Link to="/admin" className="deep-meta-act">前往管理后台 ↗</Link>
               </>
             )}
           </div>

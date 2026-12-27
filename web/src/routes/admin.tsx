@@ -1,6 +1,6 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { ArrowUpRightIcon } from '~/components/icons'
+import { ArrowRightIcon, ArrowUpRightIcon, LockIcon } from '~/components/icons'
 import { SubpageMasthead } from '~/components/Masthead'
 import { Time } from '~/components/Time'
 import { adminFetch, useAdminToken, useReaderState } from '~/lib/local-state'
@@ -14,7 +14,7 @@ import {
 
 export const Route = createFileRoute('/admin')({
   head: () => ({
-    meta: [{ title: '深读与采集控制台 — HN 深度电讯' }, { name: 'robots', content: 'noindex, nofollow' }],
+    meta: [{ title: '管理后台 — HN 深度电讯' }, { name: 'robots', content: 'noindex, nofollow' }],
   }),
   component: AdminPage,
 })
@@ -29,21 +29,21 @@ interface SettingFieldDef {
 }
 
 const DISCOVERY_FIELDS: SettingFieldDef[] = [
-  { key: 'story_min_points', label: 'Story / Poll 门槛', unit: 'pts', hint: '普通文章最低 HN 点赞数（默认 100）' },
-  { key: 'show_hn_min_points', label: 'Show HN 门槛', unit: 'pts', hint: 'Show HN 最低点赞数（默认 50）' },
-  { key: 'ask_hn_min_points', label: 'Ask HN 门槛', unit: 'pts', hint: 'Ask HN 最低点赞数（默认 50）' },
-  { key: 'lookback_hours', label: '回溯时间窗口', unit: '小时', hint: '每轮扫描近多少小时候选贴（默认 48）' },
+  { key: 'story_min_points', label: '普通帖最低赞', unit: 'pts', hint: 'Story 与 Poll 入榜所需的最少点赞数（默认 100）' },
+  { key: 'show_hn_min_points', label: 'Show HN 最低赞', unit: 'pts', hint: 'Show HN 入榜所需的最少点赞数（默认 50）' },
+  { key: 'ask_hn_min_points', label: 'Ask HN 最低赞', unit: 'pts', hint: 'Ask HN 入榜所需的最少点赞数（默认 50）' },
+  { key: 'lookback_hours', label: '扫描时间范围', unit: '小时', hint: '每轮同步向前回溯的发帖时长（默认 48）' },
 ]
 
 const REFRESH_FIELDS: SettingFieldDef[] = [
-  { key: 'refresh_min_new_comments', label: '精选刷新新增门槛', unit: '条', hint: '新增评论满多少条重跑精选观点（默认 30）' },
-  { key: 'refresh_min_interval_hours', label: '精选刷新最小间隔', unit: '小时', hint: '距上次刷新至少间隔时长（默认 2）', step: '0.5' },
-  { key: 'max_items_per_run', label: '单次处理篇数上限', unit: '篇', hint: '单轮常规同步最多调用 LLM 篇数（默认 20）' },
+  { key: 'refresh_min_new_comments', label: '重算精选的新评数', unit: '条', hint: '新增评论达到此数量后重新总结精选观点（默认 30）' },
+  { key: 'refresh_min_interval_hours', label: '重算最小间隔', unit: '小时', hint: '同一帖子两次重算精选观点的最短间隔（默认 2）', step: '0.5' },
+  { key: 'max_items_per_run', label: '单轮处理上限', unit: '篇', hint: '单次自动同步最多调用模型处理的篇数（默认 20）' },
 ]
 
 const JOB_STATUS_LABELS: Record<ManualJobRecord['status'], string> = {
   queued: '排队中',
-  running: '执行中',
+  running: '运行中',
   done: '已完成',
   error: '失败',
 }
@@ -58,17 +58,17 @@ function TrackedItemRow({
   onTrigger: (extId: string) => void
 }) {
   const delta = Math.max(0, item.num_comments - item.full_comments_count)
-  const covPct = item.num_comments > 0 ? Math.min(100, Math.round((item.full_comments_count / item.num_comments) * 100)) : 100
 
   return (
     <div className="adm-item">
       <div className="adm-item-score tnum">
         <span className={`wr-pts ${item.score >= 350 ? 'hot' : ''}`}>{item.score}</span>
-        <span className="wr-cmts">pts</span>
       </div>
       <div className="adm-item-main">
         <div className="adm-item-title-row">
-          <Link to="/post/$id" params={{ id: item.id }} className="adm-item-title">{item.title_zh}</Link>
+          <Link to="/post/$id" params={{ id: item.id }} className="adm-item-title ellipsis">
+            {item.title_zh}
+          </Link>
           <a
             href={`https://news.ycombinator.com/item?id=${encodeURIComponent(item.external_id)}`}
             target="_blank"
@@ -79,25 +79,24 @@ function TrackedItemRow({
             <ArrowUpRightIcon />
           </a>
         </div>
-        <div className="adm-item-sub"><span className="ellipsis">{item.title_original}</span></div>
         <div className="adm-item-meta tnum">
-          <span>上次深读：{item.full_comments_updated_at ? <Time iso={item.full_comments_updated_at} mode="full" /> : '—'}</span>
-          <span>·</span>
           <span>hn:{item.external_id}</span>
+          <span>·</span>
+          <span>更新于 {item.full_comments_updated_at ? <Time iso={item.full_comments_updated_at} mode="full" /> : '—'}</span>
         </div>
       </div>
       <div className="adm-item-right">
-        <div className="adm-cov">
-          <div className="adm-cov-nums tnum">
-            <span>已译 {item.full_comments_count} / {item.num_comments}</span>
-            {delta > 0 ? <span className="adm-delta">+{delta} 新评</span> : <span className="adm-synced">已最新</span>}
-          </div>
-          <div className="adm-cov-bar">
-            <div className={`adm-cov-fill ${delta > 0 ? 'stale' : ''}`} style={{ width: `${covPct}%` }} />
-          </div>
+        <div className="adm-item-stat tnum">
+          <span className="muted">{item.full_comments_count} / {item.num_comments} 条</span>
+          {delta > 0 ? <span className="wr-new">+{delta}</span> : <span className="adm-synced">已同步</span>}
         </div>
-        <button type="button" className={delta > 0 ? 'act-primary' : 'act-btn'} disabled={busy} onClick={() => onTrigger(item.external_id)}>
-          {busy ? '处理中…' : delta > 0 ? `更新深读 (+${delta})` : '刷新深读'}
+        <button
+          type="button"
+          className={delta > 0 ? 'act-primary' : 'act-btn'}
+          disabled={busy}
+          onClick={() => onTrigger(item.external_id)}
+        >
+          {busy ? '处理中…' : delta > 0 ? '更新' : '刷新'}
         </button>
       </div>
     </div>
@@ -119,13 +118,12 @@ function AdminPage() {
 
   const [targetInput, setTargetInput] = useState('')
   const [triggeringTarget, setTriggeringTarget] = useState<string | null>(null)
-  const [triggerError, setTriggerError] = useState<string | null>(null)
-  const [triggerNotice, setTriggerNotice] = useState<string | null>(null)
+  const [triggerNotice, setTriggerNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
 
   const [settingsForm, setSettingsForm] = useState<CollectorSettings>(DEFAULT_COLLECTOR_SETTINGS)
   const [settingsDirty, setSettingsDirty] = useState(false)
   const [savingSettings, setSavingSettings] = useState(false)
-  const [settingsMsg, setSettingsMsg] = useState<string | null>(null)
+  const [settingsMsg, setSettingsMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
 
   const clearAuth = useCallback(
     (clearErr = false) => {
@@ -143,15 +141,15 @@ function AdminPage() {
         const { ok, status, data } = await adminFetch<AdminOverviewResponse>(tok, '/api/admin/overview')
         if (status === 401) {
           clearAuth()
-          setAuthError('口令验证未通过，请确认后重新输入。')
+          setAuthError('密码错误')
           return false
         }
         if (status === 503) {
-          setAuthError(data.error || '服务端尚未配置 ADMIN_TOKEN Secret。')
+          setAuthError(data.error || '未配置 ADMIN_TOKEN')
           return false
         }
         if (!ok) {
-          setAuthError(`加载管理台失败 (HTTP ${status})`)
+          setAuthError(`加载失败（HTTP ${status}）`)
           return false
         }
         const full = data as AdminOverviewResponse
@@ -160,7 +158,7 @@ function AdminPage() {
         setAuthError(null)
         return true
       } catch (err) {
-        setAuthError(`网络请求异常: ${err instanceof Error ? err.message : String(err)}`)
+        setAuthError(`网络异常：${err instanceof Error ? err.message : String(err)}`)
         return false
       } finally {
         setLoadingOverview(false)
@@ -203,7 +201,6 @@ function AdminPage() {
   const triggerJob = async (payload: { type: 'full_comments' | 'sync_now'; target?: string }) => {
     if (!adminToken || triggeringTarget) return
     setTriggeringTarget(payload.type === 'sync_now' ? 'sync_now' : payload.target || 'input')
-    setTriggerError(null)
     setTriggerNotice(null)
     try {
       const { ok, status, data } = await adminFetch<{ job?: ManualJobRecord; deduplicated?: boolean }>(
@@ -212,21 +209,22 @@ function AdminPage() {
         payload,
       )
       if (!ok) {
-        setTriggerError(data.error || `触发失败 (HTTP ${status})`)
+        setTriggerNotice({ kind: 'err', text: data.error || `触发失败（HTTP ${status}）` })
         await loadOverview(adminToken)
         return
       }
       if (payload.type === 'full_comments' && payload.target === targetInput.trim()) setTargetInput('')
-      setTriggerNotice(
-        data.deduplicated
-          ? `任务 #${data.job?.id} 已在队列或执行中，无需重复下发。`
+      setTriggerNotice({
+        kind: 'ok',
+        text: data.deduplicated
+          ? `任务 #${data.job?.id} 正在处理中，请稍候。`
           : payload.type === 'sync_now'
-            ? `已触发全站常规增量同步（任务 #${data.job?.id}）。`
-            : `已下发深读任务 #${data.job?.id}（HN ${data.job?.external_id}），已有译文会自动复用。`,
-      )
+            ? `已开始全站同步（任务 #${data.job?.id}）。`
+            : `已提交深读任务 #${data.job?.id}（hn:${data.job?.external_id}）。`,
+      })
       await loadOverview(adminToken)
     } catch (err) {
-      setTriggerError(`请求失败: ${err instanceof Error ? err.message : String(err)}`)
+      setTriggerNotice({ kind: 'err', text: `请求失败：${err instanceof Error ? err.message : String(err)}` })
     } finally {
       setTriggeringTarget(null)
     }
@@ -244,14 +242,14 @@ function AdminPage() {
         settingsForm,
       )
       if (!ok || !data.settings) {
-        setSettingsMsg(data.error || `保存失败 (HTTP ${status})`)
+        setSettingsMsg({ kind: 'err', text: data.error || `保存失败（HTTP ${status}）` })
         return
       }
       setSettingsForm(data.settings)
       setSettingsDirty(false)
-      setSettingsMsg('策略已保存，下一次采集运行生效。')
+      setSettingsMsg({ kind: 'ok', text: '已保存，将在下次同步生效。' })
     } catch (err) {
-      setSettingsMsg(`保存异常: ${err instanceof Error ? err.message : String(err)}`)
+      setSettingsMsg({ kind: 'err', text: `保存异常：${err instanceof Error ? err.message : String(err)}` })
     } finally {
       setSavingSettings(false)
     }
@@ -262,33 +260,35 @@ function AdminPage() {
   const trackedWithNew = useMemo(() => trackedItems.filter((it) => it.num_comments > it.full_comments_count), [trackedItems])
   const visibleTracked = trackedOnlyNew ? trackedWithNew : trackedItems
 
-  const renderSettingCard = (f: SettingFieldDef) => (
-    <label key={f.key} className="adm-field">
-      <span className="adm-field-top">
-        <span className="adm-field-label">{f.label}</span>
-        <span className="adm-field-unit tnum">{f.unit}</span>
+  const renderSettingRow = (f: SettingFieldDef) => (
+    <label key={f.key} className="adm-srow">
+      <span className="adm-srow-info">
+        <span className="adm-srow-label">{f.label}</span>
+        <span className="adm-srow-hint">{f.hint}</span>
       </span>
-      <input
-        type="number"
-        step={f.step || '1'}
-        min={f.step ? '0.1' : '1'}
-        className="adm-num-input tnum"
-        value={settingsForm[f.key]}
-        onChange={(e) => {
-          const v = e.target.valueAsNumber
-          setSettingsForm((prev) => ({ ...prev, [f.key]: Number.isFinite(v) ? v : 0 }))
-          setSettingsDirty(true)
-          setSettingsMsg(null)
-        }}
-      />
-      <span className="adm-field-hint">{f.hint}</span>
+      <span className="adm-srow-ctrl">
+        <input
+          type="number"
+          step={f.step || '1'}
+          min={f.step ? '0.1' : '1'}
+          className="adm-num-input tnum"
+          value={settingsForm[f.key]}
+          onChange={(e) => {
+            const v = e.target.valueAsNumber
+            setSettingsForm((prev) => ({ ...prev, [f.key]: Number.isFinite(v) ? v : 0 }))
+            setSettingsDirty(true)
+            setSettingsMsg(null)
+          }}
+        />
+        <span className="adm-srow-unit tnum">{f.unit}</span>
+      </span>
     </label>
   )
 
   const tabs: Array<{ id: AdminTab; label: string; count?: number; accent?: boolean; dot?: boolean }> = overview
     ? [
-        { id: 'tracked', label: '深读追踪', count: trackedItems.length, accent: trackedWithNew.length > 0 },
-        { id: 'jobs', label: '任务记录', count: overview.jobs.length, accent: hasActiveJobs },
+        { id: 'tracked', label: '深读管理', count: trackedItems.length, accent: trackedWithNew.length > 0 },
+        { id: 'jobs', label: '运行记录', count: overview.jobs.length, accent: hasActiveJobs },
         { id: 'settings', label: '采集策略', dot: settingsDirty },
       ]
     : []
@@ -296,229 +296,262 @@ function AdminPage() {
   return (
     <div className="shell-page">
       <SubpageMasthead backLabel="← 返回阅读" theme={prefs.theme} onToggleTheme={toggleTheme} showStatsLink showAdminLink={false} />
-      <div className="c2c-single">
-        {!authReady || (adminToken && !overview && !authError) ? (
-          <div className="empty-state tnum">正在加载控制台…</div>
-        ) : !adminToken || !overview ? (
-          <div className="adm-auth-wrap">
-            {adminToken && authError ? (
-              <div className="adm-auth-card">
-                <div className="adm-eyebrow tnum"><span className="adm-dot warn" /><span>LOAD ERROR</span></div>
-                <h1 className="sheet-h1">控制台加载失败</h1>
-                <div className="warn-inline adm-mt-sm">{authError}</div>
-                <div className="row-wrap adm-mt-sm">
-                  <button type="button" className="act-primary" disabled={loadingOverview} onClick={() => void loadOverview(adminToken, { syncForm: true })}>
-                    {loadingOverview ? '重试中…' : '重试加载'}
-                  </button>
-                  <button type="button" className="act-btn" onClick={() => clearAuth(true)}>重新输入口令</button>
-                </div>
-              </div>
-            ) : (
-              <form className="adm-auth-card" onSubmit={(e) => void handleLogin(e)}>
-                <div className="adm-eyebrow tnum"><span className="brand-dot" /><span>EDITORIAL CONSOLE</span></div>
-                <h1 className="sheet-h1">进入深读管理台</h1>
-                <p className="adm-auth-desc">
-                  验证站长口令后可指定任意 HN 帖子翻译完整评论、在线调整采集门槛，并在阅读页解锁快捷深读按钮。
-                </p>
-                <div className="adm-input-group">
-                  <input type="password" className="adm-input" placeholder="输入管理口令…" value={tokenInput} onChange={(e) => setTokenInput(e.target.value)} autoFocus />
-                  <button type="submit" className="act-primary adm-btn-h" disabled={authLoading || !tokenInput.trim()}>
-                    {authLoading ? '验证中…' : '验证进入'}
-                  </button>
-                </div>
-                {authError && <div className="warn-inline adm-mt-sm">{authError}</div>}
-              </form>
-            )}
-          </div>
-        ) : (
-          <>
-            <div className="adm-head">
-              <div>
-                <div className="adm-eyebrow tnum">
-                  <span className={`adm-dot ${overview.dispatchConfigured ? 'ok' : 'warn'}`} />
-                  <span>
-                    {overview.dispatchConfigured
-                      ? `DISPATCH READY · ${overview.githubRepo} / ${overview.githubWorkflow}`
-                      : 'GITHUB_DISPATCH_TOKEN NOT SET'}
-                  </span>
-                </div>
-                <h1 className="sheet-h1">深读追踪与采集控制台</h1>
-              </div>
-              <div className="row-wrap">
-                <button type="button" className="act-btn" disabled={Boolean(triggeringTarget)} onClick={() => void triggerJob({ type: 'sync_now' })}>
-                  {triggeringTarget === 'sync_now' ? '触发中…' : '立即常规同步'}
+      {!authReady || (adminToken && !overview && !authError) ? (
+        <div className="adm-auth-stage">
+          <div className="muted tnum" style={{ fontSize: 'var(--fs-sm)' }}>正在加载…</div>
+        </div>
+      ) : !adminToken || !overview ? (
+        <div className="adm-auth-stage">
+          {adminToken && authError ? (
+            <div className="adm-auth-center">
+              <div className="adm-auth-lock" aria-hidden="true"><LockIcon /></div>
+              <h1 className="adm-auth-title">无法连接</h1>
+              <div className="adm-auth-err">{authError}</div>
+              <div className="adm-auth-retry">
+                <button
+                  type="button"
+                  className="act-btn adm-btn"
+                  disabled={loadingOverview}
+                  onClick={() => void loadOverview(adminToken, { syncForm: true })}
+                >
+                  {loadingOverview ? '重试中…' : '重试'}
                 </button>
-                <button type="button" className="act-btn" disabled={loadingOverview} onClick={() => void loadOverview(adminToken)}>
-                  {loadingOverview ? '刷新中…' : '刷新'}
-                </button>
-                <button type="button" className="nav-btn" onClick={() => clearAuth()}>退出</button>
+                <button type="button" className="nav-btn" onClick={() => clearAuth(true)}>重新输入</button>
               </div>
             </div>
+          ) : (
+            <form className="adm-auth-center" onSubmit={(e) => void handleLogin(e)}>
+              <div className="adm-auth-lock" aria-hidden="true"><LockIcon /></div>
+              <h1 className="adm-auth-title">身份验证</h1>
+              <div className={`adm-auth-box ${authError ? 'err' : ''}`}>
+                <input
+                  type="password"
+                  className="adm-auth-input"
+                  placeholder="输入密码"
+                  autoComplete="current-password"
+                  value={tokenInput}
+                  onChange={(e) => {
+                    setTokenInput(e.target.value)
+                    if (authError) setAuthError(null)
+                  }}
+                  autoFocus
+                />
+                <button
+                  type="submit"
+                  className="adm-auth-go"
+                  aria-label="继续"
+                  disabled={authLoading || !tokenInput.trim()}
+                >
+                  {authLoading ? '…' : <ArrowRightIcon />}
+                </button>
+              </div>
+              {authError && <div className="adm-auth-err">{authError}</div>}
+            </form>
+          )}
+        </div>
+      ) : (
+        <div className="c2c-single">
+          <div className="adm-shell">
+              <div className="adm-head">
+                <div className="adm-head-title">
+                  <h1 className="sheet-h1">管理后台</h1>
+                  <span className="adm-status tnum">
+                    <span className={`adm-dot ${overview.dispatchConfigured ? 'ok' : 'warn'}`} />
+                    <span>{overview.dispatchConfigured ? '工作流就绪' : '未配置触发令牌'}</span>
+                  </span>
+                </div>
+                <div className="row-wrap">
+                  <button
+                    type="button"
+                    className="act-btn adm-btn"
+                    disabled={Boolean(triggeringTarget)}
+                    onClick={() => void triggerJob({ type: 'sync_now' })}
+                  >
+                    {triggeringTarget === 'sync_now' ? '同步中…' : '立即同步'}
+                  </button>
+                  <button
+                    type="button"
+                    className="act-btn adm-btn"
+                    disabled={loadingOverview}
+                    onClick={() => void loadOverview(adminToken)}
+                  >
+                    {loadingOverview ? '刷新中…' : '刷新'}
+                  </button>
+                  <button type="button" className="nav-btn" onClick={() => clearAuth()}>退出</button>
+                </div>
+              </div>
 
-            {hasActiveJobs && (
-              <div className="adm-live-strip">
-                {activeJobs.map((job) => (
-                  <div key={job.id} className="adm-live-item">
-                    <div className="adm-live-top">
+              <div className="adm-cmd-bar">
+                <form
+                  className="adm-input-group"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    if (targetInput.trim()) void triggerJob({ type: 'full_comments', target: targetInput.trim() })
+                  }}
+                >
+                  <input
+                    type="text"
+                    className="adm-input"
+                    placeholder="粘贴 HN 链接或帖子 ID，如 42501234"
+                    value={targetInput}
+                    onChange={(e) => setTargetInput(e.target.value)}
+                  />
+                  <button type="submit" className="act-primary adm-btn" disabled={!targetInput.trim() || Boolean(triggeringTarget)}>
+                    {triggeringTarget && triggeringTarget === targetInput.trim() ? '提交中…' : '抓取深读'}
+                  </button>
+                </form>
+                {triggerNotice && (
+                  <div className={`${triggerNotice.kind === 'err' ? 'warn-inline' : 'ok-inline'} adm-mt-sm`}>
+                    {triggerNotice.text}
+                  </div>
+                )}
+              </div>
+
+              {hasActiveJobs && (
+                <div className="adm-live-strip">
+                  {activeJobs.map((job) => (
+                    <div key={job.id} className="adm-live-item">
                       <div className="row-wrap">
-                        <span className={`adm-dot pulse ${job.status === 'running' ? 'accent' : 'muted'}`} />
-                        <strong>{job.job_type === 'sync_now' ? `常规增量同步 #${job.id}` : `深读任务 #${job.id} · hn:${job.external_id}`}</strong>
+                        <span className={`adm-dot pulse ${job.status === 'running' ? 'accent' : ''}`} />
+                        <span>{job.job_type === 'sync_now' ? `全站同步 #${job.id}` : `深读翻译 #${job.id} · hn:${job.external_id}`}</span>
                         <span className={`job-pill ${job.status}`}>{JOB_STATUS_LABELS[job.status]}</span>
                       </div>
                       <span className="tnum muted adm-live-stat">
-                        {job.status === 'queued' ? '等待 GitHub Actions 启动…' : '采集器执行中（自动刷新）…'}
+                        {job.status === 'queued' ? '等待启动…' : '自动刷新中'}
                       </span>
                     </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="adm-cmd-bar">
-              <form
-                className="adm-input-group"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  if (targetInput.trim()) void triggerJob({ type: 'full_comments', target: targetInput.trim() })
-                }}
-              >
-                <input
-                  type="text"
-                  className="adm-input"
-                  placeholder="粘贴任意 Hacker News 链接或帖子 ID 加入深读（如 https://news.ycombinator.com/item?id=42501234）"
-                  value={targetInput}
-                  onChange={(e) => setTargetInput(e.target.value)}
-                />
-                <button type="submit" className="act-primary adm-btn-h" disabled={!targetInput.trim() || Boolean(triggeringTarget)}>
-                  {triggeringTarget && triggeringTarget === targetInput.trim() ? '下发中…' : '加入深读'}
-                </button>
-              </form>
-              {triggerError && <div className="warn-inline adm-mt-sm">{triggerError}</div>}
-              {triggerNotice && <div className="ok-inline adm-mt-sm">{triggerNotice}</div>}
-            </div>
-
-            <nav className="adm-tabs" role="tablist" aria-label="控制台分区">
-              {tabs.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === t.id}
-                  className={`adm-tab ${activeTab === t.id ? 'active' : ''}`}
-                  onClick={() => setActiveTab(t.id)}
-                >
-                  <span>{t.label}</span>
-                  {t.count !== undefined && <span className={`adm-tab-n tnum ${t.accent ? 'accent' : ''}`}>{t.count}</span>}
-                  {t.dot && <span className="dot-ind" />}
-                </button>
-              ))}
-            </nav>
-
-            {activeTab === 'tracked' && (
-              <section className="adm-panel">
-                <div className="adm-toolbar">
-                  <div className="row-wrap">
-                    <button type="button" className={`wire-unread ${!trackedOnlyNew ? 'active' : ''}`} onClick={() => setTrackedOnlyNew(false)}>
-                      全部 ({trackedItems.length})
-                    </button>
-                    <button type="button" className={`wire-unread ${trackedOnlyNew ? 'active' : ''}`} onClick={() => setTrackedOnlyNew(true)}>
-                      {trackedOnlyNew && <span className="dot-ind" />}有新评 ({trackedWithNew.length})
-                    </button>
-                  </div>
-                  <div className="row-wrap">
-                    <span className="muted tnum" style={{ fontSize: 'var(--fs-xs)' }}>14 天内深读帖随定时同步自动检测新评论</span>
-                    <Link to="/" search={{ type: 'deep' }} className="nav-btn">在阅读流打开 ↗</Link>
-                  </div>
+                  ))}
                 </div>
-                {!visibleTracked.length ? (
-                  <div className="empty-state">
-                    {trackedOnlyNew ? '所有深读文章目前均已同步至最新评论。' : '暂无深读文章。可在上方粘贴 HN 链接，或在任意文章页点击「开启深读」。'}
-                  </div>
-                ) : (
-                  <div className="adm-list">
-                    {visibleTracked.map((it) => (
-                      <TrackedItemRow
-                        key={it.id}
-                        item={it}
-                        busy={activeJobItemIds.has(it.id) || triggeringTarget === it.external_id}
-                        onTrigger={(target) => void triggerJob({ type: 'full_comments', target })}
-                      />
-                    ))}
-                  </div>
-                )}
-              </section>
-            )}
+              )}
 
-            {activeTab === 'jobs' && (
-              <section className="adm-panel">
-                {!overview.jobs.length ? (
-                  <div className="empty-state">暂无手动任务记录。</div>
-                ) : (
-                  <div className="adm-list">
-                    {overview.jobs.map((job) => (
-                      <div key={job.id} className="adm-job-row">
-                        <div className="adm-job-id tnum muted">#{job.id}</div>
-                        <div className="adm-job-main">
-                          <div className="row-wrap">
-                            <span className={`job-pill ${job.status}`}>{JOB_STATUS_LABELS[job.status]}</span>
-                            <strong>{job.job_type === 'sync_now' ? '全站常规同步' : '深读完整评论'}</strong>
-                            {job.external_id && (
-                              <span className="row-wrap tnum" style={{ fontSize: 'var(--fs-xs)' }}>
-                                {job.status === 'done' && job.item_id
-                                  ? <Link to="/post/$id" params={{ id: job.item_id }} className="accent-link">{job.item_id}</Link>
-                                  : <span className="muted">hn:{job.external_id}</span>}
-                                <a href={`https://news.ycombinator.com/item?id=${encodeURIComponent(job.external_id)}`} target="_blank" rel="noopener noreferrer" className="hn-ext">↗</a>
-                              </span>
-                            )}
-                          </div>
-                          {job.message && <div className="adm-job-msg">{job.message}</div>}
-                        </div>
-                        <div className="adm-job-right tnum">
-                          <Time iso={job.created_at} mode="full" className="muted" />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-            )}
+              <nav className="adm-tabs" role="tablist" aria-label="后台分区">
+                {tabs.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === t.id}
+                    className={`adm-tab ${activeTab === t.id ? 'active' : ''}`}
+                    onClick={() => setActiveTab(t.id)}
+                  >
+                    <span>{t.label}</span>
+                    {t.count !== undefined && <span className={`adm-tab-n tnum ${t.accent ? 'accent' : ''}`}>{t.count}</span>}
+                    {t.dot && <span className="dot-ind" />}
+                  </button>
+                ))}
+              </nav>
 
-            {activeTab === 'settings' && (
-              <section className="adm-panel adm-settings-panel">
-                <form onSubmit={(e) => void handleSaveSettings(e)}>
-                  <div className="adm-group">
-                    <div className="sec-bar"><span>入榜门槛与扫描窗口</span><span>控制哪些 HN 帖子进入每日电讯流</span></div>
-                    <div className="adm-grid-4">{DISCOVERY_FIELDS.map(renderSettingCard)}</div>
-                  </div>
-                  <div className="adm-group">
-                    <div className="sec-bar"><span>精选观点刷新与单次限额</span><span>深读完整评论仅按需手动更新，不受此项影响</span></div>
-                    <div className="adm-grid-3">{REFRESH_FIELDS.map(renderSettingCard)}</div>
-                  </div>
-                  <div className="adm-settings-foot">
+              {activeTab === 'tracked' && (
+                <section className="adm-panel">
+                  <div className="adm-toolbar">
                     <div className="row-wrap">
-                      <button type="submit" className="act-primary" disabled={savingSettings}>{savingSettings ? '保存中…' : '保存策略'}</button>
-                      <button
-                        type="button"
-                        className="act-btn"
-                        onClick={() => {
-                          setSettingsForm(DEFAULT_COLLECTOR_SETTINGS)
-                          setSettingsDirty(true)
-                          setSettingsMsg('已填充默认值，点击「保存策略」生效。')
-                        }}
-                      >
-                        恢复默认
+                      <button type="button" className={`wire-unread ${!trackedOnlyNew ? 'active' : ''}`} onClick={() => setTrackedOnlyNew(false)}>
+                        全部 ({trackedItems.length})
                       </button>
-                      {settingsDirty && !settingsMsg && <span className="adm-dirty-note">有未保存修改</span>}
-                      {settingsMsg && <span className="adm-saved-note">{settingsMsg}</span>}
+                      <button type="button" className={`wire-unread ${trackedOnlyNew ? 'active' : ''}`} onClick={() => setTrackedOnlyNew(true)}>
+                        {trackedOnlyNew && <span className="dot-ind" />}有新评论 ({trackedWithNew.length})
+                      </button>
                     </div>
-                    <span className="muted tnum" style={{ fontSize: 'var(--fs-xs)' }}>持久化于 D1 · 下次运行生效</span>
+                    <Link to="/" search={{ type: 'deep' }} className="nav-btn">前往深读频道 ↗</Link>
                   </div>
-                </form>
-              </section>
-            )}
-          </>
-        )}
-      </div>
+                  {!visibleTracked.length ? (
+                    <div className="empty-state">
+                      {trackedOnlyNew ? '暂无待更新的深读文章。' : '还没有深读文章，可在上方输入 HN 链接开始抓取。'}
+                    </div>
+                  ) : (
+                    <div className="adm-list">
+                      {visibleTracked.map((it) => (
+                        <TrackedItemRow
+                          key={it.id}
+                          item={it}
+                          busy={activeJobItemIds.has(it.id) || triggeringTarget === it.external_id}
+                          onTrigger={(target) => void triggerJob({ type: 'full_comments', target })}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {activeTab === 'jobs' && (
+                <section className="adm-panel">
+                  {!overview.jobs.length ? (
+                    <div className="empty-state">暂无运行记录。</div>
+                  ) : (
+                    <div className="adm-list">
+                      {overview.jobs.map((job) => (
+                        <div key={job.id} className="adm-job-row">
+                          <span className={`job-pill ${job.status}`}>{JOB_STATUS_LABELS[job.status]}</span>
+                          <div className="adm-job-main">
+                            <div className="row-wrap">
+                              <strong>{job.job_type === 'sync_now' ? '全站同步' : '深读翻译'}</strong>
+                              {job.external_id && (
+                                <span className="row-wrap tnum" style={{ fontSize: 'var(--fs-xs)' }}>
+                                  {job.status === 'done' && job.item_id
+                                    ? <Link to="/post/$id" params={{ id: job.item_id }} className="accent-link">{job.item_id}</Link>
+                                    : <span className="muted">hn:{job.external_id}</span>}
+                                  <a
+                                    href={`https://news.ycombinator.com/item?id=${encodeURIComponent(job.external_id)}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="hn-ext"
+                                  >
+                                    ↗
+                                  </a>
+                                </span>
+                              )}
+                            </div>
+                            {job.message && <div className="adm-job-msg">{job.message}</div>}
+                          </div>
+                          <div className="adm-job-right tnum muted">
+                            <span>#{job.id}</span>
+                            <Time iso={job.created_at} mode="full" />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {activeTab === 'settings' && (
+                <section className="adm-panel adm-settings-panel">
+                  <form onSubmit={(e) => void handleSaveSettings(e)}>
+                    <div className="adm-group">
+                      <div className="sec-bar"><span>发现与入榜</span><span>控制每轮抓取的点赞门槛与时间范围</span></div>
+                      <div className="adm-slist">{DISCOVERY_FIELDS.map(renderSettingRow)}</div>
+                    </div>
+                    <div className="adm-group">
+                      <div className="sec-bar"><span>评论刷新与限额</span><span>控制常规同步的精选重算与单轮上限</span></div>
+                      <div className="adm-slist">{REFRESH_FIELDS.map(renderSettingRow)}</div>
+                    </div>
+                    <div className="adm-settings-foot">
+                      <div className="row-wrap">
+                        <button type="submit" className="act-primary adm-btn" disabled={savingSettings || !settingsDirty}>
+                          {savingSettings ? '保存中…' : '保存更改'}
+                        </button>
+                        <button
+                          type="button"
+                          className="act-btn adm-btn"
+                          onClick={() => {
+                            setSettingsForm(DEFAULT_COLLECTOR_SETTINGS)
+                            setSettingsDirty(true)
+                            setSettingsMsg({ kind: 'ok', text: '已恢复默认数值，点击「保存更改」生效。' })
+                          }}
+                        >
+                          恢复默认
+                        </button>
+                      </div>
+                      <span className={settingsMsg ? (settingsMsg.kind === 'err' ? 'adm-err-note' : 'adm-saved-note') : settingsDirty ? 'adm-dirty-note' : 'muted'} style={{ fontSize: 'var(--fs-xs)' }}>
+                        {settingsMsg ? settingsMsg.text : settingsDirty ? '有未保存的更改' : '保存后将在下次同步生效'}
+                      </span>
+                    </div>
+                  </form>
+                </section>
+              )}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

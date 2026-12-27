@@ -26,7 +26,7 @@ async function dispatchGithubWorkflow(
   inputs: Record<string, string>,
 ): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
   const token = env.GITHUB_DISPATCH_TOKEN?.trim()
-  if (!token) return { ok: false, status: 503, error: '未配置 GITHUB_DISPATCH_TOKEN Secret，无法即时触发 GitHub Actions 工作流' }
+  if (!token) return { ok: false, status: 503, error: '未配置 GITHUB_DISPATCH_TOKEN，无法触发任务' }
   const repo = (env.GITHUB_REPO || 'ngtrio/hn').trim()
   const workflow = (env.GITHUB_WORKFLOW || 'sync-hn.yml').trim()
   const url = `https://api.github.com/repos/${repo}/actions/workflows/${encodeURIComponent(workflow)}/dispatches`
@@ -104,7 +104,7 @@ export const Route = createFileRoute('/api/admin/$action')({
             externalId = parseHnExternalId(parsed.data.target ?? '')
             if (!externalId) {
               return Response.json(
-                { error: '请输入有效的 Hacker News 帖子 ID 或讨论页链接（如 42501234 或 https://news.ycombinator.com/item?id=42501234）' },
+                { error: '请输入有效的 HN 链接或帖子 ID（如 42501234）' },
                 { status: 400 },
               )
             }

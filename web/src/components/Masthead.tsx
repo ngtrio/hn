@@ -41,7 +41,7 @@ function MastheadShell({
                   <div className="show-sm">
                     <div className="nav-menu-div" />
                     {showStatsLink && <Link to="/stats" className="nav-menu-item" onClick={closeRss}><span>同步状态</span><span className="nav-menu-meta">/stats</span></Link>}
-                    {showAdminLink && <Link to="/admin" className="nav-menu-item" onClick={closeRss}><span>管理控制台</span><span className="nav-menu-meta">/admin</span></Link>}
+                    {showAdminLink && <Link to="/admin" className="nav-menu-item" onClick={closeRss}><span>管理后台</span><span className="nav-menu-meta">/admin</span></Link>}
                   </div>
                 )}
               </div>

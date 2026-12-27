@@ -446,7 +446,7 @@ async function expireStaleManualJobs(db: D1Database): Promise<void> {
   await db
     .prepare(
       `UPDATE manual_jobs
-       SET status='error', finished_at=?, message=COALESCE(message, '任务超时未收到采集器回调')
+       SET status='error', finished_at=?, message=COALESCE(message, '任务超时未响应')
        WHERE status IN ('queued', 'running') AND created_at < ?`,
     )
     .bind(new Date(now).toISOString(), new Date(now - STALE_JOB_MINUTES * 60_000).toISOString())
