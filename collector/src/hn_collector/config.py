@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Any
 
-PROMPT_VERSION = "v2.2"
+PROMPT_VERSION = "v2.3"
 
 
 def load_dotenv(path: Path | None = None) -> None:
@@ -48,3 +49,28 @@ class CollectorConfig:
     def from_env(cls) -> CollectorConfig:
         load_dotenv()
         return cls()
+
+    def with_remote_settings(self, settings: dict[str, Any]) -> CollectorConfig:
+        if not settings:
+            return self
+        int_fields = {
+            "story_min_points": (1, 5000),
+            "show_hn_min_points": (1, 5000),
+            "ask_hn_min_points": (1, 5000),
+            "lookback_hours": (1, 720),
+            "refresh_min_new_comments": (1, 2000),
+            "max_items_per_run": (1, 100),
+        }
+        patch: dict[str, Any] = {}
+        for key, (lo, hi) in int_fields.items():
+            if key in settings and settings[key] is not None:
+                try:
+                    patch[key] = max(lo, min(hi, int(round(float(settings[key])))))
+                except (TypeError, ValueError):
+                    pass
+        if "refresh_min_interval_hours" in settings and settings["refresh_min_interval_hours"] is not None:
+            try:
+                patch["refresh_min_interval_hours"] = max(0.1, min(168.0, float(settings["refresh_min_interval_hours"])))
+            except (TypeError, ValueError):
+                pass
+        return replace(self, **patch) if patch else self

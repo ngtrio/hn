@@ -13,14 +13,14 @@ interface WireListProps {
   items: FeedItem[]
   selectedId: string | null
   scrollSignal: { id: string; seq: number } | null
-  filter: { cat?: string; tag?: string; sort?: SortMode }
+  filter: { cat?: string; tag?: string; deep?: boolean; sort?: SortMode }
   prefs: Pick<ReaderPrefs, 'hideRead' | 'wireDensity'>
   readIds: Set<string>
   hasMore: boolean
   loadingMore: boolean
   loadMoreError: boolean
   onSelect: (item: FeedItem) => void
-  onFilter: (patch: { cat?: string; tag?: string; sort?: SortMode; post?: string }) => void
+  onFilter: (patch: { cat?: string; tag?: string; deep?: boolean; sort?: SortMode; post?: string }) => void
   onUpdatePrefs: (patch: Partial<ReaderPrefs>) => void
   onLoadMore: () => void
   onResetFilters: () => void
@@ -88,6 +88,15 @@ export function WireList({
           )}
           <button type="button" className={`wire-unread ${prefs.hideRead ? 'active' : ''}`} aria-pressed={prefs.hideRead} onClick={() => onUpdatePrefs({ hideRead: !prefs.hideRead })}>
             {prefs.hideRead && <span className="dot-ind" />}<span>未读</span>
+          </button>
+          <button
+            type="button"
+            className={`wire-unread ${filter.deep ? 'active' : ''}`}
+            aria-pressed={Boolean(filter.deep)}
+            title="仅看已翻译完整评论的深读文章"
+            onClick={() => onFilter({ deep: filter.deep ? undefined : true, post: undefined })}
+          >
+            {filter.deep && <span className="dot-ind" />}<span>深读</span>
           </button>
           {filter.tag && (
             <button type="button" className="nav-btn active xs ellipsis" onClick={() => onFilter({ tag: undefined, post: undefined })}>
@@ -174,6 +183,10 @@ export function WireList({
                           <span className="wr-cat">{getCategoryShortLabel(item.category)}</span>
                           {item.hn_type === 'show_hn' && <span className="wr-badge">SHOW</span>}
                           {item.hn_type === 'ask_hn' && <span className="wr-badge">ASK</span>}
+                          {item.full_comments_count > 0 && <span className="wr-badge">深读</span>}
+                          {item.full_comments_count > 0 && item.num_comments > item.full_comments_count && (
+                            <span className="wr-new">+{item.num_comments - item.full_comments_count} 新评</span>
+                          )}
                           {item.extraction_status === 'restricted' && <span className="wr-warn">仅评论</span>}
                           <span>{item.domain || 'HN'}</span>
                           <Time iso={item.published_at} tipAlign="right" />

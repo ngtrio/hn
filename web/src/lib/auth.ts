@@ -7,8 +7,8 @@ function safeEqual(a: string, b: string): boolean {
   return diff === 0
 }
 
-export function verifyInternalAuth(request: Request, expected?: string): Response | null {
-  if (!expected) return Response.json({ error: 'INGEST_API_TOKEN is not configured' }, { status: 503 })
+export function verifyBearerAuth(request: Request, expected?: string, secretName = 'INGEST_API_TOKEN'): Response | null {
+  if (!expected) return Response.json({ error: `${secretName} is not configured` }, { status: 503 })
   const auth = request.headers.get('authorization') ?? ''
   if (!auth.startsWith('Bearer ')) return Response.json({ error: 'Missing Bearer token' }, { status: 401 })
   return safeEqual(auth.slice(7).trim(), expected)
@@ -16,11 +16,20 @@ export function verifyInternalAuth(request: Request, expected?: string): Respons
     : Response.json({ error: 'Invalid Bearer token' }, { status: 401 })
 }
 
+export function verifyInternalAuth(request: Request, expected?: string): Response | null {
+  return verifyBearerAuth(request, expected, 'INGEST_API_TOKEN')
+}
+
+export function verifyAdminAuth(request: Request, expected?: string): Response | null {
+  return verifyBearerAuth(request, expected, 'ADMIN_TOKEN')
+}
+
 export async function parseAuthorizedJson<T>(
   request: Request,
   expected?: string,
+  secretName = 'INGEST_API_TOKEN',
 ): Promise<{ data: T; error?: never } | { data?: never; error: Response }> {
-  const authErr = verifyInternalAuth(request, expected)
+  const authErr = verifyBearerAuth(request, expected, secretName)
   if (authErr) return { error: authErr }
   try {
     return { data: (await request.json()) as T }

@@ -8,7 +8,12 @@ export interface ReaderPrefs {
   showEn: boolean
 }
 
-const KEYS = { read: 'hnfeed:v1:read', prefs: 'hnfeed:v1:prefs' }
+const KEYS = {
+  read: 'hnfeed:v1:read',
+  prefs: 'hnfeed:v1:prefs',
+  adminToken: 'hnfeed:v1:admin_token',
+}
+const ADMIN_AUTH_EVENT = 'hnfeed:admin-auth'
 const DEFAULT_PREFS: ReaderPrefs = { theme: 'light', wireDensity: 'rich', hideRead: false, showEn: true }
 
 function readJson<T>(key: string, fallback: T): T {
@@ -24,6 +29,49 @@ function readJson<T>(key: string, fallback: T): T {
 function writeJson(key: string, value: unknown): void {
   if (typeof window === 'undefined') return
   try { localStorage.setItem(key, JSON.stringify(value)) } catch {}
+}
+
+export function readStoredAdminToken(): string | null {
+  if (typeof window === 'undefined') return null
+  try {
+    const v = localStorage.getItem(KEYS.adminToken)?.trim()
+    return v || null
+  } catch {
+    return null
+  }
+}
+
+export function writeStoredAdminToken(token: string | null): void {
+  if (typeof window === 'undefined') return
+  try {
+    const clean = token?.trim() || null
+    if (clean) localStorage.setItem(KEYS.adminToken, clean)
+    else localStorage.removeItem(KEYS.adminToken)
+    window.dispatchEvent(new CustomEvent(ADMIN_AUTH_EVENT))
+  } catch {}
+}
+
+export function useAdminToken(): [string | null, (token: string | null) => void] {
+  const [token, setTokenState] = useState<string | null>(null)
+
+  useEffect(() => {
+    const sync = () => setTokenState(readStoredAdminToken())
+    sync()
+    window.addEventListener(ADMIN_AUTH_EVENT, sync)
+    window.addEventListener('storage', sync)
+    return () => {
+      window.removeEventListener(ADMIN_AUTH_EVENT, sync)
+      window.removeEventListener('storage', sync)
+    }
+  }, [])
+
+  const setToken = useCallback((next: string | null) => {
+    const clean = next?.trim() || null
+    writeStoredAdminToken(clean)
+    setTokenState(clean)
+  }, [])
+
+  return [token, setToken]
 }
 
 function persistReadIds(set: Set<string>): void {

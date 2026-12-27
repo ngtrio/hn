@@ -1,12 +1,30 @@
 import { isCategoryId } from './categories'
-import type {
-  CommentThread, ExtractionStatus, FeedItem, FeedListResult,
-  FeedQuery, HnType, IngestBatchPayload, SortMode, StatsSummary, SyncRunInput, SyncRunRecord,
+import {
+  DEFAULT_COLLECTOR_SETTINGS,
+  type AdminItemSummary,
+  type CollectorSettings,
+  type CommentThread,
+  type ExtractionStatus,
+  type FeedItem,
+  type FeedListResult,
+  type FeedQuery,
+  type HnType,
+  type IngestBatchPayload,
+  type InternalJobUpdateInput,
+  type ManualJobRecord,
+  type ManualJobType,
+  type SortMode,
+  type StatsSummary,
+  type SyncRunInput,
+  type SyncRunRecord,
 } from './types'
+
+const FULL_COMMENTS_CHUNK_CHARS = 45_000
+const STALE_JOB_MINUTES = 30
 
 type RawItemRow = Omit<
   FeedItem,
-  'hn_type' | 'category' | 'tags' | 'article_points_zh' | 'featured_threads' | 'extraction_status'
+  'hn_type' | 'category' | 'tags' | 'article_points_zh' | 'featured_threads' | 'extraction_status' | 'full_threads'
 > & {
   hn_type: string; category: string; tags_json: string; article_points_json: string
   featured_threads_json: string; extraction_status: string
@@ -26,6 +44,8 @@ function hydrateItem(row: RawItemRow): FeedItem {
     tags: parseJson<string[]>(tags_json, []),
     article_points_zh: parseJson<string[]>(article_points_json, []),
     featured_threads: parseJson<CommentThread[]>(featured_threads_json, []),
+    full_comments_count: Number(row.full_comments_count ?? 0),
+    full_comments_updated_at: row.full_comments_updated_at ?? null,
     extraction_status: (row.extraction_status as ExtractionStatus) || 'html',
   }
 }
@@ -72,6 +92,7 @@ export async function listItems(db: D1Database, query: FeedQuery = {}): Promise<
   }
   if (query.type === 'show_hn' || query.type === 'ask_hn') { where.push('i.hn_type = ?'); bindings.push(query.type) }
   if (query.cat && query.cat !== 'all' && isCategoryId(query.cat)) { where.push('i.category = ?'); bindings.push(query.cat) }
+  if (query.deep) { where.push('i.full_comments_count > 0') }
   if (query.date && /^\d{4}-\d{2}-\d{2}$/.test(query.date)) { where.push('i.ingested_date = ?'); bindings.push(query.date) }
 
   const cur = decodeCursor(query.cursor, sort)
@@ -97,9 +118,29 @@ export async function listItems(db: D1Database, query: FeedQuery = {}): Promise<
   return { items, nextCursor }
 }
 
+export async function getFullCommentsByItemId(db: D1Database, itemId: string): Promise<CommentThread[]> {
+  const res = await db
+    .prepare('SELECT chunk_text FROM item_full_comment_chunks WHERE item_id = ? ORDER BY chunk_idx ASC')
+    .bind(itemId)
+    .all<{ chunk_text: string }>()
+  const rows = res.results ?? []
+  if (!rows.length) return []
+  return parseJson<CommentThread[]>(rows.map((r) => r.chunk_text).join(''), [])
+}
+
 export async function getItemById(db: D1Database, id: string): Promise<FeedItem | null> {
-  const row = await db.prepare('SELECT * FROM items WHERE id = ? LIMIT 1').bind(id).first<RawItemRow>()
-  return row ? hydrateItem(row) : null
+  const [itemRes, chunkRes] = await db.batch([
+    db.prepare('SELECT * FROM items WHERE id = ? LIMIT 1').bind(id),
+    db.prepare('SELECT chunk_text FROM item_full_comment_chunks WHERE item_id = ? ORDER BY chunk_idx ASC').bind(id),
+  ])
+  const row = ((itemRes.results ?? [])[0] as RawItemRow | undefined) ?? null
+  if (!row) return null
+  const item = hydrateItem(row)
+  const chunks = (chunkRes.results ?? []) as Array<{ chunk_text: string }>
+  if (chunks.length) {
+    item.full_threads = parseJson<CommentThread[]>(chunks.map((c) => c.chunk_text).join(''), [])
+  }
+  return item
 }
 
 export async function getInternalState(db: D1Database, ids: string[]) {
@@ -108,7 +149,7 @@ export async function getInternalState(db: D1Database, ids: string[]) {
   for (let i = 0; i < uniqueIds.length; i += 80) {
     const chunk = uniqueIds.slice(i, i + 80)
     const res = await db
-      .prepare(`SELECT id, score, num_comments, last_summarized_comments, comment_refresh_count, ingested_at, last_comment_refreshed_at, extraction_status FROM items WHERE id IN (${chunk.map(() => '?').join(',')})`)
+      .prepare(`SELECT id, score, num_comments, last_summarized_comments, comment_refresh_count, full_comments_count, ingested_at, last_comment_refreshed_at, extraction_status FROM items WHERE id IN (${chunk.map(() => '?').join(',')})`)
       .bind(...chunk)
       .all<Record<string, unknown>>()
     for (const row of res.results ?? []) items[String(row.id)] = row
@@ -118,7 +159,7 @@ export async function getInternalState(db: D1Database, ids: string[]) {
 
 export async function ingestBatch(db: D1Database, payload: IngestBatchPayload) {
   const stmts: D1PreparedStatement[] = []
-  let upserted = 0, refreshed = 0, metricsUpdated = 0
+  let upserted = 0, refreshed = 0, metricsUpdated = 0, fullCommentsSaved = 0
 
   for (const item of payload.upsert_full ?? []) {
     const tags = Array.from(new Map((item.tags ?? []).map((t) => t.trim()).filter(Boolean).slice(0, 5).map((t) => [t.toLowerCase(), t])).values())
@@ -163,8 +204,33 @@ export async function ingestBatch(db: D1Database, payload: IngestBatchPayload) {
     metricsUpdated++
   }
 
+  for (const fc of payload.upsert_full_comments ?? []) {
+    const raw = JSON.stringify(fc.full_threads ?? [])
+    stmts.push(
+      db.prepare('UPDATE items SET full_comments_count=?, full_comments_updated_at=? WHERE id=?').bind(
+        Math.max(0, Math.trunc(fc.full_comments_count)),
+        fc.updated_at,
+        fc.id,
+      ),
+      db.prepare('DELETE FROM item_full_comment_chunks WHERE item_id=?').bind(fc.id),
+    )
+    if (fc.full_comments_count > 0 && raw !== '[]') {
+      let idx = 0
+      for (let pos = 0; pos < raw.length; pos += FULL_COMMENTS_CHUNK_CHARS) {
+        stmts.push(
+          db.prepare('INSERT INTO item_full_comment_chunks (item_id, chunk_idx, chunk_text) VALUES (?, ?, ?)').bind(
+            fc.id,
+            idx++,
+            raw.slice(pos, pos + FULL_COMMENTS_CHUNK_CHARS),
+          ),
+        )
+      }
+    }
+    fullCommentsSaved++
+  }
+
   if (stmts.length) await db.batch(stmts)
-  return { upserted, refreshed, metricsUpdated }
+  return { upserted, refreshed, metricsUpdated, fullCommentsSaved }
 }
 
 export async function recordSyncRun(db: D1Database, r: SyncRunInput): Promise<void> {
@@ -200,5 +266,215 @@ export async function getStatsSummary(db: D1Database): Promise<StatsSummary> {
     llmCalls24h: Number(r.calls24 ?? 0), promptTokens24h: pin24, completionTokens24h: pout24,
     tokens7d: Number(r.t7 ?? 0), tokens30d: Number(r.t30 ?? 0),
     recentRuns,
+  }
+}
+
+function clampInt(val: unknown, fallback: number, min: number, max: number): number {
+  const n = typeof val === 'number' ? val : Number(val)
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(max, Math.max(min, Math.round(n)))
+}
+
+function clampFloat(val: unknown, fallback: number, min: number, max: number): number {
+  const n = typeof val === 'number' ? val : Number(val)
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(max, Math.max(min, Math.round(n * 100) / 100))
+}
+
+export function sanitizeCollectorSettings(raw: Partial<Record<keyof CollectorSettings, unknown>>): CollectorSettings {
+  return {
+    story_min_points: clampInt(raw.story_min_points, DEFAULT_COLLECTOR_SETTINGS.story_min_points, 1, 5000),
+    show_hn_min_points: clampInt(raw.show_hn_min_points, DEFAULT_COLLECTOR_SETTINGS.show_hn_min_points, 1, 5000),
+    ask_hn_min_points: clampInt(raw.ask_hn_min_points, DEFAULT_COLLECTOR_SETTINGS.ask_hn_min_points, 1, 5000),
+    lookback_hours: clampInt(raw.lookback_hours, DEFAULT_COLLECTOR_SETTINGS.lookback_hours, 1, 720),
+    refresh_min_new_comments: clampInt(raw.refresh_min_new_comments, DEFAULT_COLLECTOR_SETTINGS.refresh_min_new_comments, 1, 2000),
+    refresh_min_interval_hours: clampFloat(raw.refresh_min_interval_hours, DEFAULT_COLLECTOR_SETTINGS.refresh_min_interval_hours, 0.1, 168),
+    max_items_per_run: clampInt(raw.max_items_per_run, DEFAULT_COLLECTOR_SETTINGS.max_items_per_run, 1, 100),
+  }
+}
+
+export async function getCollectorSettings(db: D1Database): Promise<CollectorSettings> {
+  const res = await db.prepare('SELECT key, value FROM collector_settings').all<{ key: string; value: string }>()
+  const map: Record<string, unknown> = {}
+  for (const row of res.results ?? []) map[row.key] = row.value
+  return sanitizeCollectorSettings(map)
+}
+
+export async function saveCollectorSettings(
+  db: D1Database,
+  input: Partial<Record<keyof CollectorSettings, unknown>>,
+): Promise<CollectorSettings> {
+  const clean = sanitizeCollectorSettings(input)
+  const now = new Date().toISOString()
+  const stmts = (Object.entries(clean) as Array<[keyof CollectorSettings, number]>).map(([k, v]) =>
+    db
+      .prepare('INSERT INTO collector_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at')
+      .bind(k, String(v), now),
+  )
+  await db.batch(stmts)
+  return clean
+}
+
+async function expireStaleManualJobs(db: D1Database): Promise<void> {
+  const cutoff = new Date(Date.now() - STALE_JOB_MINUTES * 60_000).toISOString()
+  const now = new Date().toISOString()
+  await db
+    .prepare(
+      `UPDATE manual_jobs SET status='error', finished_at=?, message=COALESCE(message, '任务超时未收到采集器回调')
+       WHERE status IN ('queued', 'running') AND created_at < ?`,
+    )
+    .bind(now, cutoff)
+    .run()
+}
+
+export async function findActiveManualJob(
+  db: D1Database,
+  jobType: ManualJobType,
+  itemId: string | null,
+): Promise<ManualJobRecord | null> {
+  await expireStaleManualJobs(db)
+  if (jobType === 'full_comments' && itemId) {
+    return (
+      (await db
+        .prepare("SELECT * FROM manual_jobs WHERE job_type='full_comments' AND item_id=? AND status IN ('queued','running') ORDER BY id DESC LIMIT 1")
+        .bind(itemId)
+        .first<ManualJobRecord>()) ?? null
+    )
+  }
+  if (jobType === 'sync_now') {
+    return (
+      (await db
+        .prepare("SELECT * FROM manual_jobs WHERE job_type='sync_now' AND status IN ('queued','running') ORDER BY id DESC LIMIT 1")
+        .first<ManualJobRecord>()) ?? null
+    )
+  }
+  return null
+}
+
+export async function createManualJob(
+  db: D1Database,
+  params: { jobType: ManualJobType; externalId: string | null; itemId: string | null; fullComments: boolean },
+): Promise<ManualJobRecord> {
+  const now = new Date().toISOString()
+  const res = await db
+    .prepare(
+      `INSERT INTO manual_jobs (job_type, external_id, item_id, full_comments, status, created_at)
+       VALUES (?, ?, ?, ?, 'queued', ?) RETURNING *`,
+    )
+    .bind(params.jobType, params.externalId, params.itemId, params.fullComments ? 1 : 0, now)
+    .first<ManualJobRecord>()
+  if (!res) throw new Error('Failed to insert manual_jobs row')
+  return res
+}
+
+export async function updateManualJob(db: D1Database, input: InternalJobUpdateInput): Promise<ManualJobRecord | null> {
+  const now = new Date().toISOString()
+  const isRunning = input.status === 'running'
+  const isTerminal = input.status === 'done' || input.status === 'error'
+
+  await db
+    .prepare(
+      `UPDATE manual_jobs SET
+         status = ?,
+         external_id = COALESCE(?, external_id),
+         item_id = COALESCE(?, item_id),
+         progress_done = COALESCE(?, progress_done),
+         progress_total = COALESCE(?, progress_total),
+         message = COALESCE(?, message),
+         started_at = CASE WHEN ? AND started_at IS NULL THEN ? ELSE started_at END,
+         finished_at = CASE WHEN ? THEN ? ELSE finished_at END
+       WHERE id = ?`,
+    )
+    .bind(
+      input.status,
+      input.external_id ?? null,
+      input.item_id ?? null,
+      typeof input.progress_done === 'number' ? input.progress_done : null,
+      typeof input.progress_total === 'number' ? input.progress_total : null,
+      input.message ?? null,
+      isRunning ? 1 : 0,
+      now,
+      isTerminal ? 1 : 0,
+      now,
+      input.id,
+    )
+    .run()
+
+  return (await db.prepare('SELECT * FROM manual_jobs WHERE id = ? LIMIT 1').bind(input.id).first<ManualJobRecord>()) ?? null
+}
+
+export async function getManualJobById(db: D1Database, id: number): Promise<ManualJobRecord | null> {
+  await expireStaleManualJobs(db)
+  return (await db.prepare('SELECT * FROM manual_jobs WHERE id = ? LIMIT 1').bind(id).first<ManualJobRecord>()) ?? null
+}
+
+export async function getLatestJobForItem(db: D1Database, itemId: string): Promise<ManualJobRecord | null> {
+  await expireStaleManualJobs(db)
+  return (
+    (await db
+      .prepare('SELECT * FROM manual_jobs WHERE item_id = ? ORDER BY id DESC LIMIT 1')
+      .bind(itemId)
+      .first<ManualJobRecord>()) ?? null
+  )
+}
+
+export async function getTrackedDeepItems(db: D1Database): Promise<AdminItemSummary[]> {
+  const res = await db
+    .prepare(
+      `SELECT id, external_id, hn_type, title_zh, title_original, score, num_comments,
+              full_comments_count, full_comments_updated_at, ingested_at
+       FROM items
+       WHERE full_comments_count > 0
+       ORDER BY full_comments_updated_at DESC, ingested_at DESC
+       LIMIT 200`,
+    )
+    .all<AdminItemSummary>()
+  return (res.results ?? []) as AdminItemSummary[]
+}
+
+export async function updateItemsMetrics(
+  db: D1Database,
+  updates: Array<{ id: string; score: number; num_comments: number; metrics_updated_at: string }>,
+): Promise<number> {
+  if (!updates.length) return 0
+  await db.batch(
+    updates.map((u) =>
+      db
+        .prepare('UPDATE items SET score=?, num_comments=?, metrics_updated_at=? WHERE id=?')
+        .bind(u.score, u.num_comments, u.metrics_updated_at, u.id),
+    ),
+  )
+  return updates.length
+}
+
+export async function getAdminOverviewData(db: D1Database): Promise<{
+  settings: CollectorSettings
+  jobs: ManualJobRecord[]
+  trackedItems: AdminItemSummary[]
+  recentItems: AdminItemSummary[]
+}> {
+  await expireStaleManualJobs(db)
+  const settings = await getCollectorSettings(db)
+  const [jobsRes, trackedRes, itemsRes] = await db.batch([
+    db.prepare('SELECT * FROM manual_jobs ORDER BY id DESC LIMIT 25'),
+    db.prepare(
+      `SELECT id, external_id, hn_type, title_zh, title_original, score, num_comments,
+              full_comments_count, full_comments_updated_at, ingested_at
+       FROM items
+       WHERE full_comments_count > 0
+       ORDER BY full_comments_updated_at DESC, ingested_at DESC
+       LIMIT 200`,
+    ),
+    db.prepare(
+      `SELECT id, external_id, hn_type, title_zh, title_original, score, num_comments,
+              full_comments_count, full_comments_updated_at, ingested_at
+       FROM items ORDER BY ingested_at DESC LIMIT 30`,
+    ),
+  ])
+  return {
+    settings,
+    jobs: (jobsRes.results ?? []) as unknown as ManualJobRecord[],
+    trackedItems: (trackedRes.results ?? []) as unknown as AdminItemSummary[],
+    recentItems: (itemsRes.results ?? []) as unknown as AdminItemSummary[],
   }
 }

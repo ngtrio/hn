@@ -4,6 +4,7 @@ dist/
 .output/
 .vinxi/
 .tanstack/
+.cloudflare/
 .wrangler/
 
 # Python

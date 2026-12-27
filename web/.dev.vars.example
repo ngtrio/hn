@@ -1,3 +1,8 @@
-# Copy to .dev.vars for local Cloudflare Workers development (wrangler / vite dev)
+# Copy to .dev.vars for local Cloudflare Workers development (cf / vite dev)
 INGEST_API_TOKEN=dev-local-ingest-token-change-me
+ADMIN_TOKEN=dev-local-admin-token-change-me
+GITHUB_DISPATCH_TOKEN=
 SITE_URL=http://localhost:4173
+GITHUB_REPO=ngtrio/hn
+GITHUB_WORKFLOW=sync-hn.yml
+GITHUB_REF=main

@@ -56,6 +56,15 @@ class LlmFeaturedThreadPick(LlmThreadNodePick):
     summary_zh: str = ""
 
 
+class LlmCommentTranslationItem(BaseModel):
+    ref: int
+    zh: str
+
+
+class LlmCommentTranslationBatch(BaseModel):
+    translations: list[LlmCommentTranslationItem] = Field(default_factory=list)
+
+
 class _LlmItemMeta(BaseModel):
     title_zh: str = Field(min_length=1)
     tldr_zh: str = Field(min_length=1)
@@ -93,6 +102,7 @@ class ExistingItemState(BaseModel):
     num_comments: int
     last_summarized_comments: int
     comment_refresh_count: int
+    full_comments_count: int = 0
     ingested_at: str
     last_comment_refreshed_at: str | None = None
     extraction_status: str
@@ -100,3 +110,7 @@ class ExistingItemState(BaseModel):
 
 class InternalStateResponse(BaseModel):
     items: dict[str, ExistingItemState] = Field(default_factory=dict)
+
+
+class InternalConfigResponse(BaseModel):
+    settings: dict[str, int | float] = Field(default_factory=dict)

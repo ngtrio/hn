@@ -15,6 +15,8 @@ export interface FeedItem {
   title_original: string; original_language: string; title_zh: string; tldr_zh: string
   category: CategoryId; tags: string[]; article_points_zh: string[]
   comment_consensus_zh: string | null; featured_threads: CommentThread[]
+  full_comments_count: number; full_comments_updated_at: string | null
+  full_threads?: CommentThread[]
   extraction_status: ExtractionStatus; extraction_reason: string | null
   score: number; num_comments: number; last_summarized_comments: number
   comment_refresh_count: number; last_comment_refreshed_at: string | null
@@ -26,6 +28,7 @@ export interface FeedQuery {
   type?: 'all' | 'show_hn' | 'ask_hn'
   cat?: string
   tag?: string
+  deep?: boolean
   sort?: SortMode
   date?: string
   cursor?: string
@@ -53,9 +56,77 @@ export interface StatsSummary {
   recentRuns: SyncRunRecord[]
 }
 
+export interface CollectorSettings {
+  story_min_points: number
+  show_hn_min_points: number
+  ask_hn_min_points: number
+  lookback_hours: number
+  refresh_min_new_comments: number
+  refresh_min_interval_hours: number
+  max_items_per_run: number
+}
+
+export const DEFAULT_COLLECTOR_SETTINGS: CollectorSettings = {
+  story_min_points: 100,
+  show_hn_min_points: 50,
+  ask_hn_min_points: 50,
+  lookback_hours: 48,
+  refresh_min_new_comments: 30,
+  refresh_min_interval_hours: 2,
+  max_items_per_run: 20,
+}
+
+export type ManualJobStatus = 'queued' | 'running' | 'done' | 'error'
+export type ManualJobType = 'full_comments' | 'sync_now'
+
+export interface ManualJobRecord {
+  id: number
+  job_type: ManualJobType
+  external_id: string | null
+  item_id: string | null
+  full_comments: number
+  status: ManualJobStatus
+  progress_done: number
+  progress_total: number
+  message: string | null
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+}
+
+export interface AdminItemSummary {
+  id: string
+  external_id: string
+  hn_type: HnType
+  title_zh: string
+  title_original: string
+  score: number
+  num_comments: number
+  full_comments_count: number
+  full_comments_updated_at: string | null
+  ingested_at: string
+}
+
+export interface AdminOverviewResponse {
+  dispatchConfigured: boolean
+  githubRepo: string
+  githubWorkflow: string
+  settings: CollectorSettings
+  jobs: ManualJobRecord[]
+  trackedItems: AdminItemSummary[]
+  recentItems: AdminItemSummary[]
+}
+
 export type UpsertFullItemInput = Omit<
   FeedItem,
-  'source' | 'original_language' | 'category' | 'comment_refresh_count' | 'last_comment_refreshed_at'
+  | 'source'
+  | 'original_language'
+  | 'category'
+  | 'comment_refresh_count'
+  | 'last_comment_refreshed_at'
+  | 'full_comments_count'
+  | 'full_comments_updated_at'
+  | 'full_threads'
 > & { source?: string; original_language?: string; category: string }
 
 export type RefreshCommentsItemInput = Pick<
@@ -64,10 +135,29 @@ export type RefreshCommentsItemInput = Pick<
 > & { last_comment_refreshed_at: string; model_name?: string | null; prompt_version?: string | null }
 
 export type UpdateMetricsItemInput = Pick<FeedItem, 'id' | 'score' | 'num_comments' | 'metrics_updated_at'>
+
+export interface UpsertFullCommentsInput {
+  id: string
+  full_threads: CommentThread[]
+  full_comments_count: number
+  updated_at: string
+}
+
 export type SyncRunInput = Omit<SyncRunRecord, 'id'> & { error_summary: string | null }
 
 export interface IngestBatchPayload {
   upsert_full?: UpsertFullItemInput[]
   refresh_comments?: RefreshCommentsItemInput[]
   update_metrics?: UpdateMetricsItemInput[]
+  upsert_full_comments?: UpsertFullCommentsInput[]
+}
+
+export interface InternalJobUpdateInput {
+  id: number
+  status: ManualJobStatus
+  external_id?: string | null
+  item_id?: string | null
+  progress_done?: number
+  progress_total?: number
+  message?: string | null
 }

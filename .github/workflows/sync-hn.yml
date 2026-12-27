@@ -1,11 +1,24 @@
 name: Sync Hacker News
 
-# Triggered externally via workflow_dispatch (standalone trigger Worker)
+# Triggered externally via workflow_dispatch (standalone trigger Worker or /admin console)
 on:
   workflow_dispatch:
     inputs:
       limit:
         description: "Optional max new/refreshed LLM items for this run"
+        required: false
+        default: ""
+      item_id:
+        description: "Optional single HN item ID or URL to fetch/refresh"
+        required: false
+        default: ""
+      full_comments:
+        description: "Translate and store the entire comment tree"
+        required: false
+        type: boolean
+        default: false
+      job_id:
+        description: "Optional internal manual_jobs ID for progress reporting"
         required: false
         default: ""
       dry_run:
@@ -15,13 +28,13 @@ on:
         default: false
 
 concurrency:
-  group: sync-hn
+  group: ${{ inputs.item_id && format('sync-hn-item-{0}', inputs.item_id) || 'sync-hn' }}
   cancel-in-progress: false
 
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -45,12 +58,14 @@ jobs:
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL || 'gpt-4o-mini' }}
           OPENAI_REASONING_EFFORT: ${{ vars.OPENAI_REASONING_EFFORT || '' }}
           OPENAI_TEMPERATURE: ${{ vars.OPENAI_TEMPERATURE || '' }}
-          MAX_ITEMS_PER_RUN: ${{ vars.MAX_ITEMS_PER_RUN || '20' }}
           CONCURRENCY: ${{ vars.CONCURRENCY || '4' }}
           MAX_CONTEXT_CHARS: ${{ vars.MAX_CONTEXT_CHARS || '0' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           ARGS=()
           [ -n "${{ inputs.limit }}" ] && ARGS+=(--limit "${{ inputs.limit }}")
+          [ -n "${{ inputs.item_id }}" ] && ARGS+=(--item-id "${{ inputs.item_id }}")
+          [ "${{ inputs.full_comments }}" = "true" ] && ARGS+=(--full-comments)
+          [ -n "${{ inputs.job_id }}" ] && ARGS+=(--job-id "${{ inputs.job_id }}")
           [ "${{ inputs.dry_run }}" = "true" ] && ARGS+=(--dry-run)
           uv run hn-collector "${ARGS[@]}"

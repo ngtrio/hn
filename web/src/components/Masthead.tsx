@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { useCallback, useRef, useState, type ReactNode } from 'react'
-import { useDismiss } from '~/lib/local-state'
+import { useAdminToken, useDismiss } from '~/lib/local-state'
 import { MoonIcon, RssIcon, SunIcon } from './icons'
 
 function MastheadShell({
@@ -17,10 +17,12 @@ function MastheadShell({
   showStatsLink?: boolean
 }) {
   const [rssOpen, setRssOpen] = useState(false)
+  const [adminToken] = useAdminToken()
   const rssRef = useRef<HTMLDivElement>(null)
   const closeRss = useCallback(() => setRssOpen(false), [])
   useDismiss(rssOpen, rssRef, closeRss)
   const themeLabel = theme === 'dark' ? '切换日间模式' : '切换深色模式'
+  const isAdmin = Boolean(adminToken)
 
   return (
     <header className="mast-bar">
@@ -47,18 +49,26 @@ function MastheadShell({
                 <a href="/feed.json" target="_blank" rel="noopener noreferrer" className="nav-menu-item" onClick={closeRss}>
                   <span>JSON Feed</span><span className="nav-menu-meta">↗</span>
                 </a>
-                {showStatsLink && (
+                {(showStatsLink || isAdmin) && (
                   <div className="show-sm">
                     <div className="nav-menu-div" />
-                    <Link to="/stats" className="nav-menu-item" onClick={closeRss}>
-                      <span>同步状态</span><span className="nav-menu-meta">/stats</span>
-                    </Link>
+                    {showStatsLink && (
+                      <Link to="/stats" className="nav-menu-item" onClick={closeRss}>
+                        <span>同步状态</span><span className="nav-menu-meta">/stats</span>
+                      </Link>
+                    )}
+                    {isAdmin && (
+                      <Link to="/admin" className="nav-menu-item" onClick={closeRss}>
+                        <span>管理控制台</span><span className="nav-menu-meta">/admin</span>
+                      </Link>
+                    )}
                   </div>
                 )}
               </div>
             )}
           </div>
           {showStatsLink && <Link to="/stats" className="nav-btn hide-sm">状态</Link>}
+          {isAdmin && <Link to="/admin" className="nav-btn hide-sm">管理</Link>}
           <button type="button" className="icon-btn tip" data-tip={themeLabel} aria-label={themeLabel} onClick={onToggleTheme}>
             {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
           </button>

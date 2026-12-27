@@ -1,6 +1,6 @@
 import { createServerFn } from '@tanstack/react-start'
 import { env } from 'cloudflare:workers'
-import { getItemById, getStatsSummary, listItems } from './db'
+import { getFullCommentsByItemId, getItemById, getStatsSummary, listItems } from './db'
 import type { FeedQuery } from './types'
 
 export const fetchFeedList = createServerFn({ method: 'GET' })
@@ -13,6 +13,12 @@ export const fetchItemById = createServerFn({ method: 'GET' })
   .validator((input: { id: string }) => input)
   .handler(async ({ data }) => {
     return getItemById(env.DB, data.id)
+  })
+
+export const fetchFullComments = createServerFn({ method: 'GET' })
+  .validator((input: { id: string }) => input)
+  .handler(async ({ data }) => {
+    return getFullCommentsByItemId(env.DB, data.id)
   })
 
 export const fetchStatsSummary = createServerFn({ method: 'GET' }).handler(async () => {

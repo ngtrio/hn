@@ -10,15 +10,22 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AdminRouteImport } from './routes/admin'
 import { Route as FeedDotjsonRouteImport } from './routes/feed[.]json'
 import { Route as FeedDotxmlRouteImport } from './routes/feed[.]xml'
 import { Route as StatsRouteImport } from './routes/stats'
 import { Route as PostIdRouteImport } from './routes/post.$id'
+import { Route as ApiAdminActionRouteImport } from './routes/api/admin/$action'
 import { Route as ApiInternalActionRouteImport } from './routes/api/internal/$action'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminRoute = AdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
   getParentRoute: () => rootRouteImport,
 } as any)
 const FeedDotjsonRoute = FeedDotjsonRouteImport.update({
@@ -41,6 +48,11 @@ const PostIdRoute = PostIdRouteImport.update({
   path: '/post/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAdminActionRoute = ApiAdminActionRouteImport.update({
+  id: '/api/admin/$action',
+  path: '/api/admin/$action',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiInternalActionRoute = ApiInternalActionRouteImport.update({
   id: '/api/internal/$action',
   path: '/api/internal/$action',
@@ -49,62 +61,76 @@ const ApiInternalActionRoute = ApiInternalActionRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/admin': typeof AdminRoute
   '/feed.json': typeof FeedDotjsonRoute
   '/feed.xml': typeof FeedDotxmlRoute
   '/stats': typeof StatsRoute
   '/post/$id': typeof PostIdRoute
+  '/api/admin/$action': typeof ApiAdminActionRoute
   '/api/internal/$action': typeof ApiInternalActionRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/admin': typeof AdminRoute
   '/feed.json': typeof FeedDotjsonRoute
   '/feed.xml': typeof FeedDotxmlRoute
   '/stats': typeof StatsRoute
   '/post/$id': typeof PostIdRoute
+  '/api/admin/$action': typeof ApiAdminActionRoute
   '/api/internal/$action': typeof ApiInternalActionRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/admin': typeof AdminRoute
   '/feed.json': typeof FeedDotjsonRoute
   '/feed.xml': typeof FeedDotxmlRoute
   '/stats': typeof StatsRoute
   '/post/$id': typeof PostIdRoute
+  '/api/admin/$action': typeof ApiAdminActionRoute
   '/api/internal/$action': typeof ApiInternalActionRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/admin'
     | '/feed.json'
     | '/feed.xml'
     | '/stats'
     | '/post/$id'
+    | '/api/admin/$action'
     | '/api/internal/$action'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/admin'
     | '/feed.json'
     | '/feed.xml'
     | '/stats'
     | '/post/$id'
+    | '/api/admin/$action'
     | '/api/internal/$action'
   id:
     | '__root__'
     | '/'
+    | '/admin'
     | '/feed.json'
     | '/feed.xml'
     | '/stats'
     | '/post/$id'
+    | '/api/admin/$action'
     | '/api/internal/$action'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AdminRoute: typeof AdminRoute
   FeedDotjsonRoute: typeof FeedDotjsonRoute
   FeedDotxmlRoute: typeof FeedDotxmlRoute
   StatsRoute: typeof StatsRoute
   PostIdRoute: typeof PostIdRoute
+  ApiAdminActionRoute: typeof ApiAdminActionRoute
   ApiInternalActionRoute: typeof ApiInternalActionRoute
 }
 
@@ -115,6 +141,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin': {
+      id: '/admin'
+      path: '/admin'
+      fullPath: '/admin'
+      preLoaderRoute: typeof AdminRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/feed.json': {
@@ -145,6 +178,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PostIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/admin/$action': {
+      id: '/api/admin/$action'
+      path: '/api/admin/$action'
+      fullPath: '/api/admin/$action'
+      preLoaderRoute: typeof ApiAdminActionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/internal/$action': {
       id: '/api/internal/$action'
       path: '/api/internal/$action'
@@ -157,10 +197,12 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AdminRoute: AdminRoute,
   FeedDotjsonRoute: FeedDotjsonRoute,
   FeedDotxmlRoute: FeedDotxmlRoute,
   StatsRoute: StatsRoute,
   PostIdRoute: PostIdRoute,
+  ApiAdminActionRoute: ApiAdminActionRoute,
   ApiInternalActionRoute: ApiInternalActionRoute,
 }
 export const routeTree = rootRouteImport

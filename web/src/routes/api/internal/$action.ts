@@ -1,18 +1,35 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { env } from 'cloudflare:workers'
 import { parseAuthorizedJson, verifyInternalAuth } from '~/lib/auth'
-import { getInternalState, ingestBatch, recordSyncRun } from '~/lib/db'
-import type { IngestBatchPayload, SyncRunInput } from '~/lib/types'
+import {
+  getCollectorSettings,
+  getFullCommentsByItemId,
+  getInternalState,
+  ingestBatch,
+  recordSyncRun,
+  updateManualJob,
+} from '~/lib/db'
+import type { IngestBatchPayload, InternalJobUpdateInput, SyncRunInput } from '~/lib/types'
 
 export const Route = createFileRoute('/api/internal/$action')({
   server: {
     handlers: {
       GET: async ({ request, params }) => {
-        if (params.action !== 'state') return new Response(null, { status: 404 })
         const authErr = verifyInternalAuth(request, env.INGEST_API_TOKEN)
         if (authErr) return authErr
-        const ids = (new URL(request.url).searchParams.get('ids') ?? '').split(',')
-        return Response.json(await getInternalState(env.DB, ids))
+        if (params.action === 'state') {
+          const ids = (new URL(request.url).searchParams.get('ids') ?? '').split(',')
+          return Response.json(await getInternalState(env.DB, ids))
+        }
+        if (params.action === 'config') {
+          return Response.json({ settings: await getCollectorSettings(env.DB) })
+        }
+        if (params.action === 'full-comments') {
+          const id = (new URL(request.url).searchParams.get('id') ?? '').trim()
+          if (!id) return Response.json({ error: 'Missing id' }, { status: 400 })
+          return Response.json({ threads: await getFullCommentsByItemId(env.DB, id) })
+        }
+        return new Response(null, { status: 404 })
       },
       POST: async ({ request, params }) => {
         if (params.action === 'ingest') {
@@ -25,6 +42,12 @@ export const Route = createFileRoute('/api/internal/$action')({
           if (parsed.error) return parsed.error
           await recordSyncRun(env.DB, parsed.data)
           return Response.json({ ok: true }, { status: 201 })
+        }
+        if (params.action === 'job') {
+          const parsed = await parseAuthorizedJson<InternalJobUpdateInput>(request, env.INGEST_API_TOKEN)
+          if (parsed.error) return parsed.error
+          const job = await updateManualJob(env.DB, parsed.data)
+          return Response.json({ ok: true, job })
         }
         return new Response(null, { status: 404 })
       },

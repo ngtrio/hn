@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from datetime import datetime, timezone
 
@@ -21,13 +22,28 @@ def _str(d: dict, key: str) -> str | None:
     return (d.get(key) or "").strip() or None
 
 
+def parse_hn_external_id(raw: str) -> str:
+    s = raw.strip()
+    if s.isdigit():
+        return s
+    m = re.match(r"^hn:(\d+)$", s, re.IGNORECASE)
+    if m:
+        return m.group(1)
+    for pat in (r"[?&]id=(\d+)", r"/post/hn:(\d+)", r"/items?/(\d+)"):
+        m = re.search(pat, s, re.IGNORECASE)
+        if m:
+            return m.group(1)
+    raise ValueError(f"Invalid Hacker News item identifier: {raw!r}")
+
+
 def classify_hn_type(tags: list[str], title: str) -> HnType | None:
-    s = set(tags)
+    s = {t.lower() for t in tags}
+    t_low = title.lower()
     if "job" in s:
         return None
-    if "show_hn" in s or title.startswith("Show HN:"):
+    if "show_hn" in s or t_low.startswith("show hn:"):
         return "show_hn"
-    if "ask_hn" in s or title.startswith("Ask HN:"):
+    if "ask_hn" in s or t_low.startswith("ask hn:"):
         return "ask_hn"
     if "poll" in s:
         return "poll"
@@ -88,18 +104,87 @@ async def discover_candidates(client: httpx.AsyncClient, cfg: CollectorConfig) -
 
 
 def _parse_comment(raw: dict) -> RawCommentNode | None:
-    cid, author, text = str(raw.get("id") or "").strip(), _str(raw, "author"), _str(raw, "text")
-    if not (cid and author and text):
+    cid = str(raw.get("id") or "").strip()
+    if not cid:
         return None
+    author, text = _str(raw, "author"), _str(raw, "text")
     children = [n for ch in (raw.get("children") or []) if (n := _parse_comment(ch)) is not None]
-    return RawCommentNode(id=cid, author=author, created_at=raw.get("created_at") or _iso(raw.get("created_at_i")), text=text, children=children)
+    if not (author and text):
+        if not children:
+            return None
+        return RawCommentNode(
+            id=cid,
+            author=author or "deleted",
+            created_at=raw.get("created_at") or _iso(raw.get("created_at_i")),
+            text="[deleted]",
+            children=children,
+        )
+    return RawCommentNode(
+        id=cid,
+        author=author,
+        created_at=raw.get("created_at") or _iso(raw.get("created_at_i")),
+        text=text,
+        children=children,
+    )
+
+
+def _count_valid_comments(nodes: list[RawCommentNode]) -> int:
+    total = 0
+    for n in nodes:
+        txt = clean_html_text(n.text)
+        if txt and txt.lower() not in SKIP_TEXTS:
+            total += 1
+        total += _count_valid_comments(n.children)
+    return total
 
 
 async def fetch_comment_tree(client: httpx.AsyncClient, external_id: str) -> tuple[str | None, list[RawCommentNode]]:
-    r = await client.get(ALGOLIA_ITEM.format(external_id), timeout=15.0)
+    r = await client.get(ALGOLIA_ITEM.format(external_id), timeout=20.0)
     r.raise_for_status()
     d = r.json() or {}
     return _str(d, "text"), [n for c in (d.get("children") or []) if (n := _parse_comment(c)) is not None]
+
+
+async def fetch_single_item(
+    client: httpx.AsyncClient, raw_id: str
+) -> tuple[HnCandidate, str | None, list[RawCommentNode]]:
+    ext_id = parse_hn_external_id(raw_id)
+    r = await client.get(ALGOLIA_ITEM.format(ext_id), timeout=20.0)
+    r.raise_for_status()
+    d = r.json() or {}
+
+    if d.get("type") == "comment" and d.get("story_id"):
+        ext_id = str(d["story_id"])
+        r = await client.get(ALGOLIA_ITEM.format(ext_id), timeout=20.0)
+        r.raise_for_status()
+        d = r.json() or {}
+
+    oid = str(d.get("id") or ext_id).strip()
+    title = (d.get("title") or "").strip()
+    item_type = str(d.get("type") or "story").strip()
+    hn_type = classify_hn_type([item_type], title) if oid and title else None
+    if not hn_type:
+        raise ValueError(f"HN item {ext_id} is not a supported story/poll (type={item_type!r}, title={title!r})")
+
+    story_text = _str(d, "text")
+    roots = [n for c in (d.get("children") or []) if (n := _parse_comment(c)) is not None]
+    valid_comments = _count_valid_comments(roots)
+    url = _str(d, "url")
+
+    cand = HnCandidate(
+        external_id=oid,
+        hn_type=hn_type,
+        title_original=title,
+        url=url,
+        discussion_url=f"https://news.ycombinator.com/item?id={oid}",
+        domain=extract_clean_domain(url),
+        author=_str(d, "author"),
+        score=int(d.get("points") or 0),
+        num_comments=max(int(d.get("num_comments") or 0), valid_comments),
+        published_at=d.get("created_at") or _iso(d.get("created_at_i")),
+        story_text=story_text,
+    )
+    return cand, story_text, roots
 
 
 def format_comment_tree(raw_roots: list[RawCommentNode], max_chars: int = 0) -> tuple[str, dict[int, RawCommentNode]]:
@@ -112,7 +197,7 @@ def format_comment_tree(raw_roots: list[RawCommentNode], max_chars: int = 0) -> 
         nonlocal total
         text = clean_html_text(node.text)
         if not text or text.lower() in SKIP_TEXTS:
-            return True
+            return all(walk(child, depth) for child in node.children)
         ref = len(ref_index) + 1
         line = f"{'  ' * depth}[{ref}] (@{node.author}) {text}"
         if max_chars > 0 and total + len(line) + 1 > max_chars and lines:

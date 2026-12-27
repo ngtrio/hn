@@ -13,6 +13,7 @@ interface HomeSearchParams {
   type?: 'all' | 'show_hn' | 'ask_hn'
   cat?: string
   tag?: string
+  deep?: boolean
   sort?: SortMode
   date?: string
   post?: string
@@ -23,12 +24,13 @@ export const Route = createFileRoute('/')({
     type: s.type === 'show_hn' || s.type === 'ask_hn' ? s.type : undefined,
     cat: typeof s.cat === 'string' && s.cat !== 'all' ? s.cat : undefined,
     tag: typeof s.tag === 'string' && s.tag.trim() ? s.tag.trim() : undefined,
+    deep: s.deep === true || s.deep === '1' || s.deep === 'true' ? true : undefined,
     sort: s.sort === 'score' || s.sort === 'comments' || s.sort === 'latest' ? s.sort : undefined,
     date: typeof s.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.date) ? s.date : undefined,
     post: typeof s.post === 'string' && s.post.trim() ? s.post.trim() : undefined,
   }),
   loaderDeps: ({ search }) => ({
-    type: search.type, cat: search.cat, tag: search.tag, sort: search.sort, date: search.date,
+    type: search.type, cat: search.cat, tag: search.tag, deep: search.deep, sort: search.sort, date: search.date,
   }),
   loader: ({ deps }) => fetchFeedList({ data: { ...deps, type: deps.type ?? 'all', sort: deps.sort ?? 'latest', limit: PAGE_SIZE } }),
   component: HomeReader,
@@ -50,14 +52,15 @@ function HomeReader() {
   }))
   const [loadingMore, setLoadingMore] = useState(false)
   const [loadMoreError, setLoadMoreError] = useState(false)
+  const [patchedItems, setPatchedItems] = useState<Record<string, FeedItem>>({})
   const loadSeqRef = useRef(0)
 
   const extraItems = pages.base === data ? pages.extra : []
   const nextCursor = pages.base === data ? pages.nextCursor : data.nextCursor
-  const allItems = useMemo(
-    () => (extraItems.length ? [...data.items, ...extraItems] : data.items),
-    [data.items, extraItems],
-  )
+  const allItems = useMemo(() => {
+    const raw = extraItems.length ? [...data.items, ...extraItems] : data.items
+    return Object.keys(patchedItems).length ? raw.map((it) => patchedItems[it.id] ?? it) : raw
+  }, [data.items, extraItems, patchedItems])
 
   useEffect(() => {
     loadSeqRef.current += 1
@@ -89,6 +92,7 @@ function HomeReader() {
           type: search.type ?? 'all',
           cat: search.cat,
           tag: search.tag,
+          deep: search.deep,
           sort: search.sort ?? 'latest',
           date: search.date,
           cursor: nextCursor,
@@ -107,7 +111,7 @@ function HomeReader() {
     } finally {
       if (seq === loadSeqRef.current) setLoadingMore(false)
     }
-  }, [data, loadingMore, nextCursor, search.cat, search.date, search.sort, search.tag, search.type])
+  }, [data, loadingMore, nextCursor, search.cat, search.date, search.deep, search.sort, search.tag, search.type])
 
   const patchSearch = (patch: Partial<HomeSearchParams>) => navigate({ search: (prev) => ({ ...prev, ...patch }) })
 
@@ -187,6 +191,7 @@ function HomeReader() {
             onToggleShowEn={() => updatePrefs({ showEn: !prefs.showEn })}
             onSelectTag={(tag) => patchSearch({ tag: search.tag?.toLowerCase() === tag.toLowerCase() ? undefined : tag, post: undefined })}
             onMobileBack={() => setMobileReading(false)}
+            onItemUpdated={(fresh) => setPatchedItems((prev) => ({ ...prev, [fresh.id]: fresh }))}
           />
         </div>
       </div>

@@ -9,7 +9,7 @@ import httpx
 from hn_collector import main as collector_main
 from hn_collector.config import CollectorConfig
 from hn_collector.extractor import clean_html_text, extract_article
-from hn_collector.hn_client import classify_hn_type, extract_clean_domain, format_comment_tree
+from hn_collector.hn_client import classify_hn_type, extract_clean_domain, format_comment_tree, parse_hn_external_id
 from hn_collector.llm import (
     LlmSynthesizer,
     LlmUsage,
@@ -254,3 +254,254 @@ def test_run_collector_respects_concurrency_and_limit(monkeypatch) -> None:
     assert code == 0
     assert completed == 6
     assert peak == 3
+
+
+def test_parse_hn_external_id_and_remote_settings() -> None:
+    assert parse_hn_external_id("50818230") == "50818230"
+    assert parse_hn_external_id("hn:50818230") == "50818230"
+    assert parse_hn_external_id("https://news.ycombinator.com/item?id=50818230") == "50818230"
+    assert parse_hn_external_id("https://hn.ngtrio.com/post/hn:50818230") == "50818230"
+
+    cfg = _make_config()
+    merged = cfg.with_remote_settings({
+        "story_min_points": 150,
+        "lookback_hours": 72,
+        "refresh_min_interval_hours": 1.5,
+    })
+    assert merged.story_min_points == 150
+    assert merged.lookback_hours == 72
+    assert merged.refresh_min_interval_hours == 1.5
+    assert merged.show_hn_min_points == 50
+
+
+def test_translate_full_comments_preserves_hierarchy_and_deleted_parents() -> None:
+    roots = [
+        RawCommentNode(
+            id="10",
+            author="deleted",
+            created_at="2026-12-10T01:00:00Z",
+            text="[deleted]",
+            children=[
+                RawCommentNode(
+                    id="11",
+                    author="alice",
+                    created_at="2026-12-10T01:05:00Z",
+                    text="<p>Reply under deleted parent.</p>",
+                )
+            ],
+        ),
+        RawCommentNode(
+            id="20",
+            author="bob",
+            created_at="2026-12-10T01:10:00Z",
+            text="<p>Root technical observation.</p>",
+            children=[
+                RawCommentNode(
+                    id="21",
+                    author="carol",
+                    created_at="2026-12-10T01:15:00Z",
+                    text="<p>Deep follow-up on latency.</p>",
+                )
+            ],
+        ),
+    ]
+
+    synth = LlmSynthesizer(_make_config(concurrency=2))
+    progress_events: list[tuple[int, int]] = []
+
+    async def fake_create(**kwargs):
+        user_msg = kwargs["messages"][1]["content"]
+        items = []
+        for ref in (1, 2, 3):
+            if f"[{ref}]" in user_msg:
+                items.append(f'{{"ref":{ref},"zh":"中文翻译 #{ref}"}}')
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=f'{{"translations":[{",".join(items)}]}}'))],
+            usage=SimpleNamespace(prompt_tokens=300, completion_tokens=100),
+        )
+
+    synth.client.chat.completions.create = fake_create  # type: ignore[method-assign]
+    usage = LlmUsage()
+    tree, count = asyncio.run(
+        synth.translate_full_comments(
+            _make_candidate(),
+            roots,
+            usage,
+            on_progress=lambda d, t: progress_events.append((d, t)),
+        )
+    )
+    assert count == 3
+    assert len(tree) == 2
+    assert tree[0].id == "10"
+    assert tree[0].zh == "（该条父评论已删除）"
+    assert tree[0].replies[0].id == "11"
+    assert tree[0].replies[0].zh == "中文翻译 #1"
+    assert tree[1].id == "20"
+    assert tree[1].zh == "中文翻译 #2"
+    assert tree[1].replies[0].id == "21"
+    assert tree[1].replies[0].zh == "中文翻译 #3"
+    assert progress_events[0] == (0, 3)
+    assert progress_events[-1] == (3, 3)
+
+
+def test_translate_full_comments_incremental_reuse() -> None:
+    roots = [
+        RawCommentNode(
+            id="20",
+            author="bob",
+            created_at="2026-12-10T01:10:00Z",
+            text="<p>Unchanged root comment.</p>",
+            children=[
+                RawCommentNode(
+                    id="21",
+                    author="carol",
+                    created_at="2026-12-10T01:15:00Z",
+                    text="<p>Edited follow-up comment v2.</p>",
+                ),
+                RawCommentNode(
+                    id="22",
+                    author="dave",
+                    created_at="2026-12-10T01:20:00Z",
+                    text="<p>Brand new reply.</p>",
+                ),
+            ],
+        )
+    ]
+    existing_threads = [
+        {
+            "id": "20",
+            "author": "bob",
+            "created_at": "2026-12-10T01:10:00Z",
+            "zh": "已缓存的旧译文",
+            "en": "Unchanged root comment.",
+            "replies": [
+                {
+                    "id": "21",
+                    "author": "carol",
+                    "created_at": "2026-12-10T01:15:00Z",
+                    "zh": "旧版本译文",
+                    "en": "Old follow-up comment v1.",
+                    "replies": [],
+                }
+            ],
+        }
+    ]
+
+    synth = LlmSynthesizer(_make_config(concurrency=2))
+    prompts_seen: list[str] = []
+
+    async def fake_create(**kwargs):
+        user_msg = kwargs["messages"][1]["content"]
+        prompts_seen.append(user_msg)
+        return SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(
+                        content='{"translations":[{"ref":2,"zh":"更新后的译文 v2"},{"ref":3,"zh":"新增回复译文"}]}'
+                    )
+                )
+            ],
+            usage=SimpleNamespace(prompt_tokens=120, completion_tokens=60),
+        )
+
+    synth.client.chat.completions.create = fake_create  # type: ignore[method-assign]
+    usage = LlmUsage()
+    progress_events: list[tuple[int, int]] = []
+    tree, count = asyncio.run(
+        synth.translate_full_comments(
+            _make_candidate(),
+            roots,
+            usage,
+            existing_threads=existing_threads,
+            on_progress=lambda d, t: progress_events.append((d, t)),
+        )
+    )
+    assert count == 3
+    assert usage.calls == 1
+    assert len(prompts_seen) == 1
+    assert "[1]" not in prompts_seen[0]
+    assert "(context: reply to @bob:" in prompts_seen[0]
+    assert tree[0].zh == "已缓存的旧译文"
+    assert tree[0].replies[0].zh == "更新后的译文 v2"
+    assert tree[0].replies[1].zh == "新增回复译文"
+    assert progress_events == [(1, 3), (3, 3)]
+
+
+def test_single_item_full_comments_pipeline(monkeypatch) -> None:
+    cand = _make_candidate(external_id="42501234", num_comments=2)
+    roots = [
+        RawCommentNode(
+            id="901",
+            author="dev1",
+            created_at="2026-12-11T00:00:00Z",
+            text="<p>First comment</p>",
+            children=[
+                RawCommentNode(
+                    id="902",
+                    author="dev2",
+                    created_at="2026-12-11T00:05:00Z",
+                    text="<p>Second comment</p>",
+                )
+            ],
+        )
+    ]
+    posted: list[tuple[str, dict]] = []
+
+    async def fake_single(_http, raw_id):
+        assert raw_id == "https://news.ycombinator.com/item?id=42501234"
+        return cand, None, roots
+
+    async def fake_extract(_http, _url, _story_text, _gh, _max):
+        return ExtractionResult(status="html", text="Article full text body")
+
+    async def fake_get(self, url, **_kw):
+        if url.endswith("/api/internal/config"):
+            return SimpleNamespace(status_code=200, json=lambda: {"settings": {}}, raise_for_status=lambda: None)
+        if url.endswith("/api/internal/state"):
+            return SimpleNamespace(status_code=200, json=lambda: {"items": {}}, raise_for_status=lambda: None)
+        raise AssertionError(f"Unexpected GET {url}")
+
+    async def fake_post(self, url, json=None, **_kw):
+        posted.append((url, json))
+        return SimpleNamespace(status_code=200, json=lambda: {"ok": True}, raise_for_status=lambda: None)
+
+    async def fake_create(self, **kwargs):
+        sys_msg = kwargs["messages"][0]["content"]
+        if "TARGET COMMENTS" in kwargs["messages"][1]["content"]:
+            content = '{"translations":[{"ref":1,"zh":"第一条评论"},{"ref":2,"zh":"第二条评论"}]}'
+        elif "summarizing a Hacker News article" in sys_msg:
+            content = '{"title_zh":"测试标题","tldr_zh":"测试导读","category":"systems","tags":["Test"],"article_points_zh":["要点1"]}'
+        else:
+            content = '{"comment_consensus_zh":"社区一致好评","featured_threads":[{"stance":"insight","summary_zh":"核心洞察","ref":1,"zh":"第一条精选","replies":[]}]}'
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=content))],
+            usage=SimpleNamespace(prompt_tokens=200, completion_tokens=80),
+        )
+
+    monkeypatch.setattr(collector_main.CollectorConfig, "from_env", classmethod(lambda cls: _make_config()))
+    monkeypatch.setattr(collector_main, "fetch_single_item", fake_single)
+    monkeypatch.setattr(collector_main, "extract_article", fake_extract)
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setattr("openai.resources.chat.completions.AsyncCompletions.create", fake_create)
+
+    code = asyncio.run(
+        collector_main.run_collector(
+            item_id="https://news.ycombinator.com/item?id=42501234",
+            full_comments=True,
+            job_id=7,
+        )
+    )
+    assert code == 0
+
+    ingest_calls = [body for url, body in posted if url.endswith("/api/internal/ingest")]
+    assert len(ingest_calls) == 1
+    assert len(ingest_calls[0]["upsert_full"]) == 1
+    assert len(ingest_calls[0]["upsert_full_comments"]) == 1
+    assert ingest_calls[0]["upsert_full_comments"][0]["id"] == "hn:42501234"
+    assert ingest_calls[0]["upsert_full_comments"][0]["full_comments_count"] == 2
+
+    job_calls = [body for url, body in posted if url.endswith("/api/internal/job")]
+    assert job_calls[0]["status"] == "running"
+    assert job_calls[-1]["status"] == "done"
+    assert job_calls[-1]["progress_done"] == 2

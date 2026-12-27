@@ -1,7 +1,9 @@
 import { Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { getCategoryShortLabel, STANCE_LABELS } from '~/lib/categories'
-import type { CommentThread, FeedItem } from '~/lib/types'
+import { useAdminToken } from '~/lib/local-state'
+import { fetchFullComments, fetchItemById } from '~/lib/server-fns'
+import type { CommentThread, FeedItem, ManualJobRecord } from '~/lib/types'
 import { ArrowUpRightIcon } from './icons'
 import { Time } from './Time'
 
@@ -15,10 +17,19 @@ interface DeepSheetProps {
   onToggleShowEn: () => void
   onSelectTag?: (tag: string) => void
   onMobileBack?: () => void
+  onItemUpdated?: (item: FeedItem) => void
 }
 
 function countNodes(node: CommentThread): number {
   return 1 + (node.replies ?? []).reduce((sum, r) => sum + countNodes(r), 0)
+}
+
+function collectAllIds(nodes: CommentThread[], out: string[] = []): string[] {
+  for (const n of nodes) {
+    out.push(n.id)
+    if (n.replies?.length) collectAllIds(n.replies, out)
+  }
+  return out
 }
 
 function CommentNode({
@@ -70,21 +81,142 @@ function CommentNode({
 
 export function DeepSheet({
   item, activeTag, isRead, showEn, standalone = false,
-  onToggleRead, onToggleShowEn, onSelectTag, onMobileBack,
+  onToggleRead, onToggleShowEn, onSelectTag, onMobileBack, onItemUpdated,
 }: DeepSheetProps) {
   const scrollRef = useRef<HTMLElement>(null)
+  const fullCacheRef = useRef<Map<string, { sig: string; threads: CommentThread[] }>>(new Map())
+  const [adminToken] = useAdminToken()
+
   const [progress, setProgress] = useState(0)
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set())
   const [copied, setCopied] = useState(false)
+  const [commentMode, setCommentMode] = useState<'full' | 'featured'>(() =>
+    item && item.full_comments_count > 0 ? 'full' : 'featured',
+  )
+  const [fullThreads, setFullThreads] = useState<CommentThread[]>(() => item?.full_threads ?? [])
+  const [loadingFull, setLoadingFull] = useState(false)
 
+  const [activeJob, setActiveJob] = useState<ManualJobRecord | null>(null)
+  const [triggerBusy, setTriggerBusy] = useState(false)
+  const [jobError, setJobError] = useState<string | null>(null)
+  const [justFinished, setJustFinished] = useState(false)
+
+  const itemId = item?.id ?? null
+  const fullCount = item?.full_comments_count ?? 0
+  const fullSig = `${fullCount}:${item?.full_comments_updated_at ?? ''}`
+
+  // Reset UI states when switching between stories; default to 'full' whenever full comments exist (A3)
   useEffect(() => {
     setCollapsed(new Set())
     setCollapsedGroups(new Set())
     setCopied(false)
     setProgress(0)
+    setActiveJob(null)
+    setTriggerBusy(false)
+    setJobError(null)
+    setJustFinished(false)
+    setCommentMode(item && item.full_comments_count > 0 ? 'full' : 'featured')
     if (scrollRef.current) scrollRef.current.scrollTop = 0
-  }, [item?.id])
+  }, [itemId])
+
+  // Load or hydrate full comment tree when item has full comments
+  useEffect(() => {
+    if (!item || item.full_comments_count <= 0) {
+      setFullThreads([])
+      setLoadingFull(false)
+      return
+    }
+    if (item.full_threads?.length) {
+      fullCacheRef.current.set(item.id, { sig: fullSig, threads: item.full_threads })
+      setFullThreads(item.full_threads)
+      setLoadingFull(false)
+      return
+    }
+    const cached = fullCacheRef.current.get(item.id)
+    if (cached && cached.sig === fullSig) {
+      setFullThreads(cached.threads)
+      setLoadingFull(false)
+      return
+    }
+
+    let cancelled = false
+    setLoadingFull(true)
+    fetchFullComments({ data: { id: item.id } })
+      .then((threads) => {
+        if (cancelled) return
+        fullCacheRef.current.set(item.id, { sig: fullSig, threads })
+        setFullThreads(threads)
+      })
+      .catch(() => {
+        if (!cancelled) setFullThreads([])
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingFull(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [itemId, fullSig, item?.full_threads])
+
+  // Silent admin check: resume tracking an in-flight job if admin reloads or returns to this story
+  useEffect(() => {
+    if (!adminToken || !itemId) return
+    let cancelled = false
+    fetch(`/api/admin/job?item_id=${encodeURIComponent(itemId)}`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    })
+      .then((r) => (r.ok ? (r.json() as Promise<{ job: ManualJobRecord | null }>) : null))
+      .then((data) => {
+        if (cancelled || !data?.job) return
+        if (data.job.status === 'queued' || data.job.status === 'running') {
+          setActiveJob(data.job)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [adminToken, itemId])
+
+  // Poll active job status until done or error
+  useEffect(() => {
+    if (!adminToken || !activeJob || !itemId) return
+    if (activeJob.status !== 'queued' && activeJob.status !== 'running') return
+
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await fetch(`/api/admin/job?id=${activeJob.id}`, {
+          headers: { Authorization: `Bearer ${adminToken}` },
+        })
+        if (!res.ok) return
+        const data = (await res.json()) as { job: ManualJobRecord | null }
+        const nextJob = data.job
+        if (!nextJob) return
+        setActiveJob(nextJob)
+
+        if (nextJob.status === 'done') {
+          const fresh = await fetchItemById({ data: { id: itemId } })
+          if (fresh) {
+            if (fresh.full_threads?.length) {
+              const sig = `${fresh.full_comments_count}:${fresh.full_comments_updated_at ?? ''}`
+              fullCacheRef.current.set(fresh.id, { sig, threads: fresh.full_threads })
+              setFullThreads(fresh.full_threads)
+            }
+            setCommentMode('full')
+            onItemUpdated?.(fresh)
+          }
+          setJustFinished(true)
+          window.setTimeout(() => setJustFinished(false), 3500)
+        } else if (nextJob.status === 'error') {
+          setJobError(nextJob.message || '深读完整评论抓取失败')
+        }
+      } catch {}
+    }, 3500)
+
+    return () => window.clearInterval(timer)
+  }, [adminToken, activeJob?.id, activeJob?.status, itemId, onItemUpdated])
 
   if (!item) {
     return (
@@ -94,9 +226,14 @@ export function DeepSheet({
     )
   }
 
+  const hasFull = item.full_comments_count > 0 || fullThreads.length > 0
+  const isFullMode = hasFull && commentMode === 'full'
+  const newCommentsDelta = hasFull ? Math.max(0, item.num_comments - item.full_comments_count) : 0
   const pointThreads = item.featured_threads.filter((n) => n.stance || n.summary_zh)
   const hasPoints = pointThreads.length > 0
   const allGroupsClosed = hasPoints && pointThreads.every((n) => collapsedGroups.has(n.id))
+  const allFullRootsClosed = fullThreads.length > 0 && fullThreads.every((n) => collapsed.has(n.id))
+  const jobInFlight = Boolean(activeJob && (activeJob.status === 'queued' || activeJob.status === 'running'))
 
   const toggleIn = (setter: typeof setCollapsed, id: string) =>
     setter((prev) => {
@@ -113,6 +250,59 @@ export function DeepSheet({
     setCollapsedGroups(allGroupsClosed ? new Set() : new Set(pointThreads.map((n) => n.id)))
   }
 
+  const toggleAllFullRoots = () => {
+    if (allFullRootsClosed) {
+      setCollapsed(new Set())
+    } else {
+      setCollapsed(new Set(collectAllIds(fullThreads.map((r) => ({ ...r, replies: [] })))))
+    }
+  }
+
+  const triggerFullComments = async () => {
+    if (!adminToken || triggerBusy || jobInFlight) return
+    setTriggerBusy(true)
+    setJobError(null)
+    setJustFinished(false)
+    try {
+      const res = await fetch('/api/admin/trigger', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ type: 'full_comments', target: item.external_id }),
+      })
+      const payload = (await res.json().catch(() => ({}))) as { job?: ManualJobRecord; error?: string }
+      if (!res.ok) {
+        if (res.status === 401) {
+          setJobError('管理口令无效或已过期，请前往 /admin 重新登录。')
+        } else {
+          setJobError(payload.error || `触发失败 (HTTP ${res.status})`)
+        }
+        return
+      }
+      if (payload.job) setActiveJob(payload.job)
+    } catch (err) {
+      setJobError(`网络请求失败: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setTriggerBusy(false)
+    }
+  }
+
+  const adminBtnLabel = () => {
+    if (triggerBusy) return '提交中…'
+    if (activeJob?.status === 'queued') return '排队中…'
+    if (activeJob?.status === 'running') {
+      if (activeJob.progress_total > 0 && activeJob.progress_done > 0) {
+        return `翻译中 ${activeJob.progress_done}/${activeJob.progress_total}…`
+      }
+      return '深读抓取中…'
+    }
+    if (justFinished) return '深读已更新'
+    if (hasFull && newCommentsDelta > 0) return `更新深读 (+${newCommentsDelta})`
+    return hasFull ? '刷新深读' : '开启深读'
+  }
+
   const copyPermalink = () => {
     navigator.clipboard?.writeText(`${window.location.origin}/post/${encodeURIComponent(item.id)}`).catch(() => {})
     setCopied(true)
@@ -125,6 +315,8 @@ export function DeepSheet({
     const max = el.scrollHeight - el.clientHeight
     setProgress(max > 4 ? Math.min(100, Math.round((el.scrollTop / max) * 100)) : 0)
   }
+
+  const displayedFullCount = item.full_comments_count || fullThreads.reduce((s, n) => s + countNodes(n), 0)
 
   const body = (
     <article className="sheet-inner" key={item.id}>
@@ -144,7 +336,9 @@ export function DeepSheet({
             {item.extraction_status === 'pdf' && <span className="tag-inline">PDF</span>}
             {item.extraction_status === 'github' && <span className="tag-inline">GitHub</span>}
             {item.extraction_status === 'restricted' && <span className="tag-inline warn">仅评论</span>}
-            {item.comment_refresh_count > 0 && <span className="tag-inline">评论已更新</span>}
+            {hasFull && <span className="tag-inline accent">深读</span>}
+            {hasFull && newCommentsDelta > 0 && <span className="tag-inline warn">+{newCommentsDelta} 新评</span>}
+            {!hasFull && item.comment_refresh_count > 0 && <span className="tag-inline">评论已更新</span>}
             {item.author && <span>@{item.author}</span>}
           </div>
           <Time iso={item.published_at} mode="full" className="tnum" />
@@ -217,29 +411,102 @@ export function DeepSheet({
 
       <section className="band-threads">
         <div className="sec-bar">
-          <span>HN 社区讨论</span>
+          <div className="row-wrap">
+            {hasFull ? (
+              <div className="mode-switch" role="tablist" aria-label="评论视图模式">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isFullMode}
+                  className={`mode-tab ${isFullMode ? 'active' : ''}`}
+                  onClick={() => setCommentMode('full')}
+                >
+                  完整评论 ({displayedFullCount})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={!isFullMode}
+                  className={`mode-tab ${!isFullMode ? 'active' : ''}`}
+                  onClick={() => setCommentMode('featured')}
+                >
+                  精选观点 ({item.featured_threads.length})
+                </button>
+              </div>
+            ) : (
+              <span>HN 社区讨论</span>
+            )}
+          </div>
+
           <div className="row-wrap sec-bar-actions">
-            {hasPoints && (
-              <button type="button" className={`nav-btn ${allGroupsClosed ? 'active' : ''}`} onClick={toggleAllGroups}>
-                {allGroupsClosed ? '展开对话' : '仅看观点'}
+            {adminToken && (
+              <button
+                type="button"
+                className={`nav-btn admin-trig ${jobInFlight || justFinished ? 'active' : ''}`}
+                disabled={triggerBusy || jobInFlight}
+                onClick={() => void triggerFullComments()}
+              >
+                {adminBtnLabel()}
               </button>
             )}
-            {item.featured_threads.length > 0 && (
+            {isFullMode ? (
+              fullThreads.length > 0 && (
+                <button type="button" className={`nav-btn ${allFullRootsClosed ? 'active' : ''}`} onClick={toggleAllFullRoots}>
+                  {allFullRootsClosed ? '展开顶层' : '折叠顶层'}
+                </button>
+              )
+            ) : (
+              hasPoints && (
+                <button type="button" className={`nav-btn ${allGroupsClosed ? 'active' : ''}`} onClick={toggleAllGroups}>
+                  {allGroupsClosed ? '展开对话' : '仅看观点'}
+                </button>
+              )
+            )}
+            {(isFullMode ? fullThreads.length > 0 : item.featured_threads.length > 0) && (
               <button type="button" className={`nav-btn ${showEn ? 'active' : ''}`} onClick={onToggleShowEn}>
                 {showEn ? '隐藏英文' : '中英对照'}
               </button>
             )}
             <a className="tnum accent-link" href={item.discussion_url} target="_blank" rel="noopener noreferrer">
-              全部 {item.num_comments} 条 ↗
+              HN 原帖 ({item.num_comments}) ↗
             </a>
           </div>
         </div>
+
+        {jobError && (
+          <div className="warn-inline" style={{ marginBottom: 14 }}>
+            {jobError}
+          </div>
+        )}
 
         {item.comment_consensus_zh && (
           <p className="consensus-p">{item.comment_consensus_zh}</p>
         )}
 
-        {item.featured_threads.length > 0 ? (
+        {isFullMode && item.full_comments_updated_at && (
+          <div className="deep-meta-line muted tnum">
+            <span>深读快照更新于 <Time iso={item.full_comments_updated_at} mode="full" /></span>
+            {newCommentsDelta > 0 && (
+              <span className="accent-link">· HN 原帖新增约 {newCommentsDelta} 条评论</span>
+            )}
+          </div>
+        )}
+
+        {isFullMode ? (
+          loadingFull && !fullThreads.length ? (
+            <div className="muted sheet-empty">正在加载完整双语评论树…</div>
+          ) : fullThreads.length > 0 ? (
+            <div className="thread-groups">
+              {fullThreads.map((n) => (
+                <div key={n.id} className="thread-group">
+                  <CommentNode node={n} collapsed={collapsed} showEn={showEn} onToggle={toggleComment} />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="muted sheet-empty">该帖暂无有效评论。</div>
+          )
+        ) : item.featured_threads.length > 0 ? (
           <div className="thread-groups">
             {item.featured_threads.map((n, i) => {
               const hasPoint = Boolean(n.stance || n.summary_zh)
