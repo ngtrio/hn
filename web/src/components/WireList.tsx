@@ -148,13 +148,15 @@ export function WireList({
                 {g.rows.map((item) => (
                   <div key={item.id} data-row-id={item.id} className={`wire-row ${selectedId === item.id ? 'selected' : ''} ${!isDeep && readIds.has(item.id) ? 'read' : ''}`} onClick={() => onSelect(item)}>
                     <div className="wr-head">
-                      <div className="wr-score">
+                      <div className="wr-score hide-sm">
                         <span className={`wr-pts ${item.score >= 350 ? 'hot' : ''}`}>{item.score}</span>
                         <span className="wr-cmts">{item.num_comments}c</span>
                       </div>
-                      <div>
+                      <div className="wr-main">
                         <div className="wr-title">{item.title_zh}</div>
                         <div className="wr-meta">
+                          <span className={`wr-inline-pts show-sm-inline ${item.score >= 350 ? 'hot' : ''}`}>▲{item.score}</span>
+                          <span className="show-sm-inline">{item.num_comments}c</span>
                           <span className="wr-cat">{getCategoryShortLabel(item.category)}</span>
                           {item.hn_type === 'show_hn' && <span className="wr-badge">SHOW</span>}
                           {item.hn_type === 'ask_hn' && <span className="wr-badge">ASK</span>}
