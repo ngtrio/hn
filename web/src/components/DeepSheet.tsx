@@ -1,10 +1,18 @@
 import { Link } from '@tanstack/react-router'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { getCategoryShortLabel, STANCE_LABELS } from '~/lib/categories'
-import { useAdminToken } from '~/lib/local-state'
+import { useAdminToken, useDismiss } from '~/lib/local-state'
 import { fetchFullComments, fetchItemById } from '~/lib/server-fns'
 import type { CommentThread, FeedItem, ManualJobRecord } from '~/lib/types'
-import { ArrowUpRightIcon } from './icons'
+import {
+  BilingualIcon,
+  CheckIcon,
+  CommentIcon,
+  ExternalLinkIcon,
+  LinkIcon,
+  MoreIcon,
+  ReadStateIcon,
+} from './icons'
 import { Time } from './Time'
 
 interface DeepSheetProps {
@@ -85,10 +93,14 @@ export function DeepSheet({
   onToggleRead, onToggleShowEn, onSelectTag, onMobileBack, onItemUpdated,
 }: DeepSheetProps) {
   const scrollRef = useRef<HTMLElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const copyTimerRef = useRef<number | null>(null)
   const fullCacheRef = useRef<Map<string, { sig: string; threads: CommentThread[] }>>(new Map())
   const [adminToken] = useAdminToken()
 
   const [progress, setProgress] = useState(0)
+  const [pastTitle, setPastTitle] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set())
   const [copied, setCopied] = useState(false)
@@ -103,16 +115,21 @@ export function DeepSheet({
   const [jobError, setJobError] = useState<string | null>(null)
   const [justFinished, setJustFinished] = useState(false)
 
+  const closeMenu = useCallback(() => setMenuOpen(false), [])
+  useDismiss(menuOpen, menuRef, closeMenu)
+
   const itemId = item?.id ?? null
   const fullCount = item?.full_comments_count ?? 0
   const fullSig = `${fullCount}:${item?.full_comments_updated_at ?? ''}`
 
-  // Reset UI states when switching between stories; default to 'full' whenever full comments exist (A3)
+  // Reset UI states when switching between stories; default to 'full' whenever full comments exist
   useEffect(() => {
     setCollapsed(new Set())
     setCollapsedGroups(new Set())
     setCopied(false)
+    setMenuOpen(false)
     setProgress(0)
+    setPastTitle(false)
     setActiveJob(null)
     setTriggerBusy(false)
     setJobError(null)
@@ -120,6 +137,27 @@ export function DeepSheet({
     setCommentMode(item && item.full_comments_count > 0 ? 'full' : 'featured')
     if (scrollRef.current) scrollRef.current.scrollTop = 0
   }, [itemId])
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+    },
+    [],
+  )
+
+  // Track window scroll progress & mini-title in standalone /post/$id view
+  useEffect(() => {
+    if (!standalone) return
+    const onWinScroll = () => {
+      const doc = document.documentElement
+      const max = doc.scrollHeight - window.innerHeight
+      setProgress(max > 4 ? Math.min(100, Math.round((window.scrollY / max) * 100)) : 0)
+      setPastTitle(window.scrollY > 120)
+    }
+    onWinScroll()
+    window.addEventListener('scroll', onWinScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onWinScroll)
+  }, [standalone, itemId])
 
   // Load or hydrate full comment tree when item has full comments
   useEffect(() => {
@@ -235,6 +273,8 @@ export function DeepSheet({
   const allGroupsClosed = hasPoints && pointThreads.every((n) => collapsedGroups.has(n.id))
   const allFullRootsClosed = fullThreads.length > 0 && fullThreads.every((n) => collapsed.has(n.id))
   const jobInFlight = Boolean(activeJob && (activeJob.status === 'queued' || activeJob.status === 'running'))
+  const jobBusy = triggerBusy || jobInFlight
+  const showMoreMenu = !standalone || Boolean(adminToken)
 
   const toggleIn = (setter: typeof setCollapsed, id: string) =>
     setter((prev) => {
@@ -260,7 +300,7 @@ export function DeepSheet({
   }
 
   const triggerFullComments = async () => {
-    if (!adminToken || triggerBusy || jobInFlight) return
+    if (!adminToken || jobBusy) return
     setTriggerBusy(true)
     setJobError(null)
     setJustFinished(false)
@@ -290,24 +330,31 @@ export function DeepSheet({
     }
   }
 
-  const adminBtnLabel = () => {
-    if (triggerBusy) return '提交中…'
-    if (activeJob?.status === 'queued') return '排队中…'
+  const jobStatusLabel = () => {
+    if (triggerBusy) return '深读任务提交中…'
+    if (activeJob?.status === 'queued') return '深读任务排队中…'
     if (activeJob?.status === 'running') {
       if (activeJob.progress_total > 0 && activeJob.progress_done > 0) {
-        return `翻译中 ${activeJob.progress_done}/${activeJob.progress_total}…`
+        const pct = Math.min(100, Math.round((activeJob.progress_done / activeJob.progress_total) * 100))
+        return `深读翻译中 ${activeJob.progress_done}/${activeJob.progress_total} (${pct}%)…`
       }
       return '深读抓取中…'
     }
-    if (justFinished) return '深读已更新'
+    return null
+  }
+
+  const adminMenuLabel = () => {
+    const live = jobStatusLabel()
+    if (live) return live
     if (hasFull && newCommentsDelta > 0) return `更新深读 (+${newCommentsDelta})`
-    return hasFull ? '刷新深读' : '开启深读'
+    return hasFull ? '刷新深读快照' : '开启深读抓取'
   }
 
   const copyPermalink = () => {
     navigator.clipboard?.writeText(`${window.location.origin}/post/${encodeURIComponent(item.id)}`).catch(() => {})
     setCopied(true)
-    window.setTimeout(() => setCopied(false), 1800)
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = window.setTimeout(() => setCopied(false), 1800)
   }
 
   const onScroll = () => {
@@ -315,32 +362,241 @@ export function DeepSheet({
     if (!el) return
     const max = el.scrollHeight - el.clientHeight
     setProgress(max > 4 ? Math.min(100, Math.round((el.scrollTop / max) * 100)) : 0)
+    setPastTitle(el.scrollTop > 88)
   }
 
   const displayedFullCount = item.full_comments_count || fullThreads.reduce((s, n) => s + countNodes(n), 0)
+  const jobPct =
+    activeJob?.status === 'running' && activeJob.progress_total > 0 && activeJob.progress_done > 0
+      ? Math.min(100, Math.round((activeJob.progress_done / activeJob.progress_total) * 100))
+      : null
+
+  const toolbar = (
+    <div className={`sheet-bar ${standalone ? 'sticky' : ''}`}>
+      <div className="sheet-bar-left">
+        {onMobileBack && (
+          <button type="button" className="sheet-mobile-back" onClick={onMobileBack}>
+            ← 返回
+          </button>
+        )}
+        {pastTitle ? (
+          <span className="sheet-mini-title ellipsis">{item.title_zh}</span>
+        ) : (
+          <span className={`sheet-crumb ellipsis ${onMobileBack ? 'hide-xs' : ''}`}>
+            {getCategoryShortLabel(item.category)} · {item.domain || 'news.ycombinator.com'}
+          </span>
+        )}
+      </div>
+
+      <div className="sheet-bar-right">
+        {item.url && (
+          <a
+            className="icon-btn sm tip"
+            href={item.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-tip={item.domain ? `阅读原文 · ${item.domain} (o)` : '阅读原文 (o)'}
+            aria-label="阅读原文"
+          >
+            <ExternalLinkIcon />
+          </a>
+        )}
+        <a
+          className="icon-btn sm tip"
+          href={item.discussion_url}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-tip={`HN 原帖讨论 (${item.num_comments} 条 · c)`}
+          aria-label="打开 HN 原帖讨论"
+        >
+          <CommentIcon />
+        </a>
+
+        <span className="mast-sep-sm" />
+
+        <button
+          type="button"
+          className={`icon-btn sm tip ${showEn ? 'active' : ''}`}
+          data-tip={showEn ? '隐藏评论英文' : '显示中英对照'}
+          aria-label={showEn ? '隐藏评论英文' : '显示中英对照'}
+          aria-pressed={showEn}
+          onClick={onToggleShowEn}
+        >
+          <BilingualIcon />
+        </button>
+
+        {!hideReadToggle && (
+          <button
+            type="button"
+            className={`icon-btn sm tip ${!isRead ? 'active' : ''}`}
+            data-tip={isRead ? '标记未读 (u)' : '标记已读 (u)'}
+            aria-label={isRead ? '标记未读' : '标记已读'}
+            onClick={() => onToggleRead(item)}
+          >
+            <ReadStateIcon read={isRead} />
+          </button>
+        )}
+
+        <button
+          type="button"
+          className={`icon-btn sm tip ${copied ? 'active' : ''}`}
+          data-tip={copied ? '已复制链接' : '复制站内链接'}
+          aria-label="复制站内链接"
+          onClick={copyPermalink}
+        >
+          {copied ? <CheckIcon /> : <LinkIcon />}
+        </button>
+
+        {showMoreMenu && (
+          <div ref={menuRef} className="menu-anchor">
+            <button
+              type="button"
+              className={`icon-btn sm ${menuOpen ? 'active' : ''}`}
+              aria-label="更多操作"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((v) => !v)}
+            >
+              <MoreIcon />
+            </button>
+            {menuOpen && (
+              <div className="nav-menu">
+                {!standalone && (
+                  <Link to="/post/$id" params={{ id: item.id }} className="nav-menu-item" onClick={closeMenu}>
+                    <span>独立页阅读</span>
+                    <span className="nav-menu-meta">↗</span>
+                  </Link>
+                )}
+                {adminToken && (
+                  <>
+                    {!standalone && <div className="nav-menu-div" />}
+                    <button
+                      type="button"
+                      className="nav-menu-item"
+                      disabled={jobBusy}
+                      onClick={() => {
+                        closeMenu()
+                        void triggerFullComments()
+                      }}
+                    >
+                      <span>{adminMenuLabel()}</span>
+                      <span className="nav-menu-meta">admin</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="sheet-progress" style={{ width: `${progress}%` }} />
+    </div>
+  )
+
+  const renderDeepMetaLine = () => {
+    const live = jobStatusLabel()
+    if (live) {
+      return (
+        <div className="deep-meta-line tnum">
+          <span className="accent-link">{live}</span>
+          <div className="deep-pbar">
+            {jobPct !== null ? (
+              <div className="deep-pbar-fill" style={{ width: `${jobPct}%` }} />
+            ) : (
+              <div className="deep-pbar-fill indeterminate" />
+            )}
+          </div>
+        </div>
+      )
+    }
+    if (justFinished) {
+      return (
+        <div className="deep-meta-line muted tnum">
+          <span>深读快照已更新 · 共 {displayedFullCount} 条</span>
+        </div>
+      )
+    }
+    if (isFullMode && item.full_comments_updated_at) {
+      return (
+        <div className="deep-meta-line muted tnum">
+          <span>
+            深读快照更新于 <Time iso={item.full_comments_updated_at} mode="full" />
+          </span>
+          {newCommentsDelta > 0 && (
+            <>
+              <span className="meta-sep">·</span>
+              {adminToken ? (
+                <button
+                  type="button"
+                  className="deep-meta-act tnum"
+                  title="点击同步最新评论"
+                  onClick={() => void triggerFullComments()}
+                >
+                  +{newCommentsDelta} 新评 ↻
+                </button>
+              ) : (
+                <span className="accent-link">+{newCommentsDelta} 新评</span>
+              )}
+            </>
+          )}
+        </div>
+      )
+    }
+    if (!hasFull && adminToken) {
+      return (
+        <div className="deep-meta-line muted">
+          <span>精选讨论</span>
+          <span className="meta-sep">·</span>
+          <button type="button" className="deep-meta-act" onClick={() => void triggerFullComments()}>
+            开启深读
+          </button>
+        </div>
+      )
+    }
+    return null
+  }
 
   const body = (
     <article className="sheet-inner" key={item.id}>
-      {onMobileBack && (
-        <button type="button" className="mobile-back" onClick={onMobileBack}>← 返回电讯流</button>
-      )}
-
       <div className="band-header">
         <div className="band-eyebrow">
-          <div className="row-wrap">
-            <span className="tag-inline accent">{getCategoryShortLabel(item.category)}</span>
+          <div className="meta-line">
+            <span className="meta-cat">{getCategoryShortLabel(item.category)}</span>
             {item.hn_type !== 'story' && (
-              <span className="tag-inline">
-                {item.hn_type === 'show_hn' ? 'Show HN' : item.hn_type === 'ask_hn' ? 'Ask HN' : 'Poll'}
-              </span>
+              <>
+                <span className="meta-sep">·</span>
+                <span>{item.hn_type === 'show_hn' ? 'Show HN' : item.hn_type === 'ask_hn' ? 'Ask HN' : 'Poll'}</span>
+              </>
             )}
-            {item.extraction_status === 'pdf' && <span className="tag-inline">PDF</span>}
-            {item.extraction_status === 'github' && <span className="tag-inline">GitHub</span>}
+            {item.extraction_status === 'pdf' && (
+              <>
+                <span className="meta-sep">·</span>
+                <span>PDF</span>
+              </>
+            )}
+            {item.extraction_status === 'github' && (
+              <>
+                <span className="meta-sep">·</span>
+                <span>GitHub</span>
+              </>
+            )}
             {item.extraction_status === 'restricted' && <span className="tag-inline warn">仅评论</span>}
-            {hasFull && <span className="tag-inline accent">深读</span>}
-            {hasFull && newCommentsDelta > 0 && <span className="tag-inline warn">+{newCommentsDelta} 新评</span>}
-            {!hasFull && item.comment_refresh_count > 0 && <span className="tag-inline">评论已更新</span>}
-            {item.author && <span>@{item.author}</span>}
+            <span className="meta-sep">·</span>
+            <strong className="accent-link">{item.score} pts</strong>
+            <span className="meta-sep">·</span>
+            <span>{item.num_comments} 评</span>
+            {item.domain && (
+              <>
+                <span className="meta-sep">·</span>
+                <span>{item.domain}</span>
+              </>
+            )}
+            {item.author && (
+              <>
+                <span className="meta-sep">·</span>
+                <span>@{item.author}</span>
+              </>
+            )}
           </div>
           <Time iso={item.published_at} mode="full" className="tnum" />
         </div>
@@ -348,47 +604,17 @@ export function DeepSheet({
         <h1 className="sheet-h1">{item.title_zh}</h1>
         <div className="sheet-en">{item.title_original}</div>
         <p className="sheet-tldr">{item.tldr_zh}</p>
-
-        <div className="sheet-actions">
-          <div className="sheet-metrics tnum">
-            <strong className="sheet-pts">{item.score} pts</strong>
-            <span>{item.num_comments} replies</span>
-            <span>{item.domain || 'news.ycombinator.com'}</span>
-          </div>
-          <div className="row-wrap">
-            {item.url && (
-              <a className="act-primary" href={item.url} target="_blank" rel="noopener noreferrer">
-                阅读原文 <ArrowUpRightIcon />
-              </a>
-            )}
-            <a className="act-btn" href={item.discussion_url} target="_blank" rel="noopener noreferrer">
-              HN 讨论 <ArrowUpRightIcon />
-            </a>
-            <button type="button" className={`act-btn ${copied ? 'active' : ''}`} onClick={copyPermalink}>
-              {copied ? '已复制' : '链接'}
-            </button>
-            {!hideReadToggle && (
-              <button type="button" className="act-btn" onClick={() => onToggleRead(item)}>
-                {isRead ? '标未读' : '标已读'}
-              </button>
-            )}
-            {!standalone && (
-              <Link to="/post/$id" params={{ id: item.id }} className="act-btn">独立页</Link>
-            )}
-          </div>
-        </div>
       </div>
 
       <section className="band-section">
         <div className="sec-bar">
           <span>原文核心要点</span>
-          <span>{item.domain || 'HN'}</span>
         </div>
         {item.extraction_status === 'restricted' || !item.article_points_zh.length ? (
           <div className="warn-inline">
             {item.extraction_reason === 'media_only'
               ? '原链接为视频或多媒体内容，暂无文字摘要，可参考下方 HN 讨论。'
-              : '原网页暂无法直接读取（可能设有付费墙或访问限制），可参考下方 HN 讨论或点击「阅读原文」查看。'}
+              : '原网页暂无法直接读取（可能设有付费墙或访问限制），可参考下方 HN 讨论或点击顶栏原文图标查看。'}
           </div>
         ) : (
           <ol className="pts-ol">
@@ -401,11 +627,16 @@ export function DeepSheet({
           <div className="row-wrap sheet-tags">
             {item.tags.map((tag) =>
               onSelectTag ? (
-                <button key={tag} type="button" className={`tag-inline ${activeTag?.toLowerCase() === tag.toLowerCase() ? 'accent' : ''}`} onClick={() => onSelectTag(tag)}>
+                <button
+                  key={tag}
+                  type="button"
+                  className={`tag-plain ${activeTag?.toLowerCase() === tag.toLowerCase() ? 'active' : ''}`}
+                  onClick={() => onSelectTag(tag)}
+                >
                   #{tag}
                 </button>
               ) : (
-                <Link key={tag} to="/" search={{ tag }} className="tag-inline">#{tag}</Link>
+                <Link key={tag} to="/" search={{ tag }} className="tag-plain">#{tag}</Link>
               ),
             )}
           </div>
@@ -413,67 +644,52 @@ export function DeepSheet({
       </section>
 
       <section className="band-threads">
-        <div className="sec-bar">
-          <div className="row-wrap">
-            {hasFull ? (
-              <div className="mode-switch" role="tablist" aria-label="评论视图模式">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={isFullMode}
-                  className={`mode-tab ${isFullMode ? 'active' : ''}`}
-                  onClick={() => setCommentMode('full')}
-                >
-                  完整评论 ({displayedFullCount})
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={!isFullMode}
-                  className={`mode-tab ${!isFullMode ? 'active' : ''}`}
-                  onClick={() => setCommentMode('featured')}
-                >
-                  精选观点 ({item.featured_threads.length})
-                </button>
-              </div>
-            ) : (
-              <span>HN 社区讨论</span>
-            )}
-          </div>
-
-          <div className="row-wrap sec-bar-actions">
-            {adminToken && (
+        <div className="threads-bar">
+          {hasFull ? (
+            <div className="sheet-utabs" role="tablist" aria-label="评论视图模式">
               <button
                 type="button"
-                className={`nav-btn admin-trig ${jobInFlight || justFinished ? 'active' : ''}`}
-                disabled={triggerBusy || jobInFlight}
-                onClick={() => void triggerFullComments()}
+                role="tab"
+                aria-selected={isFullMode}
+                className={`sheet-utab ${isFullMode ? 'active' : ''}`}
+                onClick={() => setCommentMode('full')}
               >
-                {adminBtnLabel()}
+                <span>完整评论</span>
+                <span className="sheet-utab-n">{displayedFullCount}</span>
               </button>
-            )}
-            {isFullMode ? (
-              fullThreads.length > 0 && (
-                <button type="button" className={`nav-btn ${allFullRootsClosed ? 'active' : ''}`} onClick={toggleAllFullRoots}>
-                  {allFullRootsClosed ? '展开顶层' : '折叠顶层'}
-                </button>
-              )
-            ) : (
-              hasPoints && (
-                <button type="button" className={`nav-btn ${allGroupsClosed ? 'active' : ''}`} onClick={toggleAllGroups}>
-                  {allGroupsClosed ? '展开对话' : '仅看观点'}
-                </button>
-              )
-            )}
-            {(isFullMode ? fullThreads.length > 0 : item.featured_threads.length > 0) && (
-              <button type="button" className={`nav-btn ${showEn ? 'active' : ''}`} onClick={onToggleShowEn}>
-                {showEn ? '隐藏英文' : '中英对照'}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={!isFullMode}
+                className={`sheet-utab ${!isFullMode ? 'active' : ''}`}
+                onClick={() => setCommentMode('featured')}
+              >
+                <span>精选观点</span>
+                <span className="sheet-utab-n">{item.featured_threads.length}</span>
               </button>
-            )}
-            <a className="tnum accent-link" href={item.discussion_url} target="_blank" rel="noopener noreferrer">
-              HN 原帖 ({item.num_comments}) ↗
-            </a>
-          </div>
+            </div>
+          ) : (
+            <div className="sheet-utabs">
+              <span className="sheet-utab active">
+                <span>HN 社区讨论</span>
+                <span className="sheet-utab-n">{item.num_comments}</span>
+              </span>
+            </div>
+          )}
+
+          {isFullMode ? (
+            fullThreads.length > 0 && (
+              <button type="button" className="nav-btn" onClick={toggleAllFullRoots}>
+                {allFullRootsClosed ? '展开顶层' : '折叠顶层'}
+              </button>
+            )
+          ) : (
+            hasPoints && (
+              <button type="button" className="nav-btn" onClick={toggleAllGroups}>
+                {allGroupsClosed ? '展开对话' : '仅看观点'}
+              </button>
+            )
+          )}
         </div>
 
         {jobError && (
@@ -482,17 +698,10 @@ export function DeepSheet({
           </div>
         )}
 
+        {renderDeepMetaLine()}
+
         {item.comment_consensus_zh && (
           <p className="consensus-p">{item.comment_consensus_zh}</p>
-        )}
-
-        {isFullMode && item.full_comments_updated_at && (
-          <div className="deep-meta-line muted tnum">
-            <span>深读快照更新于 <Time iso={item.full_comments_updated_at} mode="full" /></span>
-            {newCommentsDelta > 0 && (
-              <span className="accent-link">· HN 原帖新增约 {newCommentsDelta} 条评论</span>
-            )}
-          </div>
         )}
 
         {isFullMode ? (
@@ -542,15 +751,20 @@ export function DeepSheet({
             })}
           </div>
         ) : (
-          <div className="muted sheet-empty">暂无精选讨论，点击右上角前往 HN 查看实时评论。</div>
+          <div className="muted sheet-empty">暂无精选讨论，点击顶栏讨论图标前往 HN 查看实时评论。</div>
         )}
       </section>
     </article>
   )
 
-  return standalone ? body : (
+  return standalone ? (
+    <>
+      {toolbar}
+      {body}
+    </>
+  ) : (
     <div className="sheet-wrap">
-      <div className="read-progress" style={{ width: `${progress}%` }} />
+      {toolbar}
       <main className="sheet-col no-scroll" ref={scrollRef} onScroll={onScroll}>{body}</main>
     </div>
   )
