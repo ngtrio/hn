@@ -124,9 +124,9 @@ export function Masthead({
 }) {
   const channels: Array<{ val: ChannelFilter; label: string; suffix?: string }> = [
     { val: 'all', label: '全部' },
+    { val: 'deep', label: '深读' },
     { val: 'show_hn', label: 'Show', suffix: ' HN' },
     { val: 'ask_hn', label: 'Ask', suffix: ' HN' },
-    { val: 'deep', label: '深读' },
   ]
 
   return (
