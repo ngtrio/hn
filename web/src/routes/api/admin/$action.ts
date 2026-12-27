@@ -10,7 +10,7 @@ import {
 } from '~/lib/db'
 import type { AdminOverviewResponse, CollectorSettings, ManualJobType } from '~/lib/types'
 
-const HN_ID_RE = /^(?:hn:)?(\d+)$|[?&]id=(\d+)|\/post\/hn:(\d+)|\/items?\/(\d+)/i
+const HN_ID_RE = /^(?:hn:)?(\d+)$|[?&](?:id|post)=(?:hn:)?(\d+)|\/post\/(?:hn:)?(\d+)|\/items?\/(\d+)/i
 
 export function parseHnExternalId(raw: string): string | null {
   let s = raw.trim()

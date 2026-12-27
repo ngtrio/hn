@@ -155,6 +155,9 @@ time.tip { cursor: default; }
 .sheet-bar-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; }
 .sheet-bar-right { display: flex; align-items: center; gap: 3px; flex-shrink: 0; }
 .sheet-bar-right .mast-sep-sm { margin: 0 3px; }
+.sheet-bar-meta { flex-wrap: nowrap; overflow: hidden; min-width: 0; white-space: nowrap; }
+.sheet-bar-meta > * { flex-shrink: 0; }
+.sheet-bar-meta > .ellipsis { flex-shrink: 1; min-width: 0; }
 .sheet-mini-title { font-size: var(--fs-sm); font-weight: 700; color: var(--ink); animation: sheet-title-in 150ms var(--ease); }
 @keyframes sheet-title-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
 .sheet-progress { position: absolute; left: 0; bottom: -1px; height: 1.5px; width: 0%; background: var(--accent); pointer-events: none; transition: width 60ms linear; }
@@ -163,7 +166,7 @@ time.tip { cursor: default; }
 @keyframes reveal { from { opacity: 0.6; } to { opacity: 1; } }
 
 .band-header { padding: 18px var(--pad-x) 16px; border-bottom: 1px solid var(--line); }
-.band-eyebrow { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--ink-3); margin-bottom: 7px; }
+.band-eyebrow { display: none; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--ink-3); margin-bottom: 7px; }
 .meta-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--ink-3); }
 .meta-sep { opacity: 0.45; }
 .meta-cat { font-family: var(--font-sans); font-weight: 700; color: var(--accent); }
@@ -353,6 +356,8 @@ time.tip { cursor: default; }
   .wire-wrap { border-right: none; }
   .c2c-split.mobile-reading .wire-wrap, .c2c-split:not(.mobile-reading) .sheet-wrap { display: none; }
   .sheet-mobile-back { display: inline-flex; }
+  .sheet-bar-meta { display: none; }
+  .band-eyebrow { display: flex; }
   .thread-body { margin-left: 12px; }
   .hide-sm { display: none !important; }
   .show-sm { display: block; }

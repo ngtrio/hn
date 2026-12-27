@@ -229,7 +229,7 @@ export function DeepSheet({
   const displayedFullCount = item.full_comments_count || fullThreads.reduce((s, n) => s + countNodes(n), 0)
 
   const copyPermalink = () => {
-    navigator.clipboard?.writeText(`${window.location.origin}/post/${encodeURIComponent(item.id)}`).catch(() => {})
+    navigator.clipboard?.writeText(`${window.location.origin}/post/${encodeURIComponent(item.external_id)}`).catch(() => {})
     setCopied(true)
     if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
     copyTimerRef.current = window.setTimeout(() => setCopied(false), 1800)
@@ -241,15 +241,31 @@ export function DeepSheet({
     item.extraction_status === 'github' && <span>GitHub</span>,
     <strong key="pts" className="accent-link">{item.score} pts</strong>,
     <span key="cmts">{item.num_comments} 评</span>,
-    item.domain && <span>{item.domain}</span>,
+    item.domain && <span className="ellipsis">{item.domain}</span>,
     item.author && <span>@{item.author}</span>,
   ].filter(Boolean)
+
+  const metaLine = (
+    <>
+      <span className="meta-cat">{getCategoryShortLabel(item.category)}</span>
+      {item.extraction_status === 'restricted' && <span className="tag-inline warn">仅评论</span>}
+      {metaParts.map((part, i) => <Fragment key={i}><span className="meta-sep">·</span>{part}</Fragment>)}
+    </>
+  )
 
   const toolbar = (
     <div className={`sheet-bar ${standalone ? 'sticky' : ''}`}>
       <div className="sheet-bar-left">
         {onMobileBack && <button type="button" className="sheet-mobile-back" onClick={onMobileBack}>← 返回</button>}
-        {pastTitle && <span className="sheet-mini-title ellipsis">{item.title_zh}</span>}
+        {pastTitle ? (
+          <span className="sheet-mini-title ellipsis">{item.title_zh}</span>
+        ) : (
+          <div className="meta-line sheet-bar-meta">
+            {metaLine}
+            <span className="meta-sep">·</span>
+            <Time iso={item.published_at} mode="full" className="tnum" />
+          </div>
+        )}
       </div>
       <div className="sheet-bar-right">
         {item.url && (
@@ -280,7 +296,7 @@ export function DeepSheet({
             {menuOpen && (
               <div className="nav-menu">
                 {!standalone && (
-                  <Link to="/post/$id" params={{ id: item.id }} className="nav-menu-item" onClick={closeMenu}>
+                  <Link to="/post/$id" params={{ id: item.external_id }} className="nav-menu-item" onClick={closeMenu}>
                     <span>独立页阅读</span><span className="nav-menu-meta">↗</span>
                   </Link>
                 )}
@@ -308,7 +324,7 @@ export function DeepSheet({
         <>
           <span className="meta-sep">·</span>
           {adminToken
-            ? <button type="button" className="deep-meta-act tnum" disabled={triggerBusy} title="点击下发同步最新评论" onClick={() => void triggerFullComments()}>{triggerBusy ? '下发中…' : `+${newCommentsDelta} 新评 ↻`}</button>
+            ? <button type="button" className="deep-meta-act tnum" disabled={triggerBusy} title="点击同步最新评论" onClick={() => void triggerFullComments()}>{triggerBusy ? '提交中…' : `+${newCommentsDelta} 新评 ↻`}</button>
             : <span className="accent-link">+{newCommentsDelta} 新评</span>}
         </>
       )}
@@ -317,7 +333,7 @@ export function DeepSheet({
     <div className="deep-meta-line muted">
       <span>精选讨论</span><span className="meta-sep">·</span>
       <button type="button" className="deep-meta-act" disabled={triggerBusy} onClick={() => void triggerFullComments()}>
-        {triggerBusy ? '下发中…' : '开启深读'}
+        {triggerBusy ? '提交中…' : '开启深读'}
       </button>
     </div>
   ) : null
@@ -326,11 +342,7 @@ export function DeepSheet({
     <article className="sheet-inner" key={item.id}>
       <div className="band-header">
         <div className="band-eyebrow">
-          <div className="meta-line">
-            <span className="meta-cat">{getCategoryShortLabel(item.category)}</span>
-            {item.extraction_status === 'restricted' && <span className="tag-inline warn">仅评论</span>}
-            {metaParts.map((part, i) => <Fragment key={i}><span className="meta-sep">·</span>{part}</Fragment>)}
-          </div>
+          <div className="meta-line">{metaLine}</div>
           <Time iso={item.published_at} mode="full" className="tnum" />
         </div>
         <h1 className="sheet-h1">{item.title_zh}</h1>

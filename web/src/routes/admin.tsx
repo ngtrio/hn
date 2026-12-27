@@ -26,6 +26,7 @@ interface SettingFieldDef {
   unit: string
   hint: string
   step?: string
+  min?: string
 }
 
 const DISCOVERY_FIELDS: SettingFieldDef[] = [
@@ -37,8 +38,15 @@ const DISCOVERY_FIELDS: SettingFieldDef[] = [
 
 const REFRESH_FIELDS: SettingFieldDef[] = [
   { key: 'refresh_min_new_comments', label: '重算精选的新评数', unit: '条', hint: '新增评论达到此数量后重新总结精选观点（默认 30）' },
-  { key: 'refresh_min_interval_hours', label: '重算最小间隔', unit: '小时', hint: '同一帖子两次重算精选观点的最短间隔（默认 2）', step: '0.5' },
+  { key: 'refresh_min_interval_hours', label: '重算最小间隔', unit: '小时', hint: '同一帖子两次重算精选观点的最短间隔（默认 2）', step: '0.5', min: '0.1' },
   { key: 'max_items_per_run', label: '单轮处理上限', unit: '篇', hint: '单次自动同步最多调用模型处理的篇数（默认 20）' },
+]
+
+const RUNTIME_FIELDS: SettingFieldDef[] = [
+  { key: 'concurrency', label: '并发请求数', unit: '路', hint: '同时处理的文章或评论翻译批次数（默认 4）' },
+  { key: 'full_batch_max_items', label: '深读每批条数', unit: '条', hint: '全文评论翻译单次请求最多包含的评论数（默认 15）' },
+  { key: 'full_batch_max_chars', label: '深读每批字符上限', unit: '字', hint: '全文评论翻译单次请求的字符数上限（默认 6000）', step: '500', min: '500' },
+  { key: 'max_context_chars', label: '单篇上下文上限', unit: '字', hint: '文章与精选评论截断字符数，0 表示不截断（默认 0）', step: '1000', min: '0' },
 ]
 
 const JOB_STATUS_LABELS: Record<ManualJobRecord['status'], string> = {
@@ -66,7 +74,7 @@ function TrackedItemRow({
       </div>
       <div className="adm-item-main">
         <div className="adm-item-title-row">
-          <Link to="/post/$id" params={{ id: item.id }} className="adm-item-title ellipsis">
+          <Link to="/post/$id" params={{ id: item.external_id }} className="adm-item-title ellipsis">
             {item.title_zh}
           </Link>
           <a
@@ -270,7 +278,7 @@ function AdminPage() {
         <input
           type="number"
           step={f.step || '1'}
-          min={f.step ? '0.1' : '1'}
+          min={f.min ?? '1'}
           className="adm-num-input tnum"
           value={settingsForm[f.key]}
           onChange={(e) => {
@@ -487,8 +495,8 @@ function AdminPage() {
                               <strong>{job.job_type === 'sync_now' ? '全站同步' : '深读翻译'}</strong>
                               {job.external_id && (
                                 <span className="row-wrap tnum" style={{ fontSize: 'var(--fs-xs)' }}>
-                                  {job.status === 'done' && job.item_id
-                                    ? <Link to="/post/$id" params={{ id: job.item_id }} className="accent-link">{job.item_id}</Link>
+                                  {job.status === 'done'
+                                    ? <Link to="/post/$id" params={{ id: job.external_id }} className="accent-link">hn:{job.external_id}</Link>
                                     : <span className="muted">hn:{job.external_id}</span>}
                                   <a
                                     href={`https://news.ycombinator.com/item?id=${encodeURIComponent(job.external_id)}`}
@@ -524,6 +532,10 @@ function AdminPage() {
                     <div className="adm-group">
                       <div className="sec-bar"><span>评论刷新与限额</span><span>控制常规同步的精选重算与单轮上限</span></div>
                       <div className="adm-slist">{REFRESH_FIELDS.map(renderSettingRow)}</div>
+                    </div>
+                    <div className="adm-group">
+                      <div className="sec-bar"><span>并发与分批</span><span>控制深读全文翻译的分批大小与上下文限制</span></div>
+                      <div className="adm-slist">{RUNTIME_FIELDS.map(renderSettingRow)}</div>
                     </div>
                     <div className="adm-settings-foot">
                       <div className="row-wrap">

@@ -96,6 +96,17 @@ export interface StatsSummary {
   recentRuns: SyncRunRecord[]
 }
 
+export const toPostSlug = (id: string): string => {
+  let s = id.trim()
+  try { s = decodeURIComponent(s) } catch {}
+  return s.replace(/^hn:/i, '')
+}
+
+export const toItemId = (raw: string): string => {
+  const slug = toPostSlug(raw)
+  return /^\d+$/.test(slug) ? `hn:${slug}` : slug
+}
+
 export interface CollectorSettings {
   story_min_points: number
   show_hn_min_points: number
@@ -104,6 +115,10 @@ export interface CollectorSettings {
   refresh_min_new_comments: number
   refresh_min_interval_hours: number
   max_items_per_run: number
+  concurrency: number
+  max_context_chars: number
+  full_batch_max_items: number
+  full_batch_max_chars: number
 }
 
 export const DEFAULT_COLLECTOR_SETTINGS: CollectorSettings = {
@@ -114,6 +129,10 @@ export const DEFAULT_COLLECTOR_SETTINGS: CollectorSettings = {
   refresh_min_new_comments: 30,
   refresh_min_interval_hours: 2,
   max_items_per_run: 20,
+  concurrency: 4,
+  max_context_chars: 0,
+  full_batch_max_items: 15,
+  full_batch_max_chars: 6000,
 }
 
 export interface ManualJobRecord {

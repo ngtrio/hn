@@ -4,7 +4,7 @@ import type { FeedItem } from './types'
 
 const SITE = { title: 'HN 深度电讯', desc: 'Hacker News 中文 AI 深度快读站' }
 const FEED_CACHE = 'public, s-maxage=300, stale-while-revalidate=600'
-const postUrl = (base: string, id: string) => `${base}/post/${encodeURIComponent(id)}`
+const postUrl = (base: string, externalId: string) => `${base}/post/${encodeURIComponent(externalId)}`
 const escXml = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;')
 
@@ -52,7 +52,7 @@ export async function serveFeedResponse(
     const updated = items[0]?.ingested_at ?? new Date().toISOString()
     const entries = items
       .map((item) => {
-        const link = postUrl(base, item.id)
+        const link = postUrl(base, item.external_id)
         return [
           '  <entry>',
           `    <id>${escXml(link)}</id>`,
@@ -84,7 +84,7 @@ export async function serveFeedResponse(
     description: SITE.desc,
     language: 'zh-Hans',
     items: items.map((item) => {
-      const link = postUrl(base, item.id)
+      const link = postUrl(base, item.external_id)
       return {
         id: link,
         url: item.url ?? item.discussion_url,

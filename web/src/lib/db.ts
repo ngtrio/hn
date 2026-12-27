@@ -402,6 +402,10 @@ const SETTINGS_BOUNDS: Record<keyof CollectorSettings, [number, number, boolean]
   refresh_min_new_comments: [1, 2000, false],
   refresh_min_interval_hours: [0.1, 168, true],
   max_items_per_run: [1, 100, false],
+  concurrency: [1, 16, false],
+  max_context_chars: [0, 500000, false],
+  full_batch_max_items: [1, 50, false],
+  full_batch_max_chars: [500, 30000, false],
 }
 
 export function sanitizeCollectorSettings(raw: Partial<Record<keyof CollectorSettings, unknown>>): CollectorSettings {

@@ -213,6 +213,7 @@ def test_hn_classification_and_extractor_degradation() -> None:
 
 def test_llm_optional_params_and_decoupled_calls() -> None:
     synth_default = LlmSynthesizer(_make_config())
+    assert synth_default.client.max_retries == 0
     kw_default = synth_default._build_kwargs([{"role": "user", "content": "hi"}])
     assert "stream" not in kw_default
     assert "temperature" not in kw_default
@@ -281,17 +282,27 @@ def test_parse_hn_external_id_and_remote_settings() -> None:
     assert parse_hn_external_id("hn:50818230") == "50818230"
     assert parse_hn_external_id("https://news.ycombinator.com/item?id=50818230") == "50818230"
     assert parse_hn_external_id("https://hn.ngtrio.com/post/hn:50818230") == "50818230"
+    assert parse_hn_external_id("https://hn.ngtrio.com/post/50818230") == "50818230"
+    assert parse_hn_external_id("https://hn.ngtrio.com/?post=50818230") == "50818230"
 
     cfg = _make_config()
     merged = cfg.with_remote_settings({
         "story_min_points": 150,
         "lookback_hours": 72,
         "refresh_min_interval_hours": 1.5,
+        "concurrency": 6,
+        "max_context_chars": 80000,
+        "full_batch_max_items": 10,
+        "full_batch_max_chars": 4000,
     })
     assert merged.story_min_points == 150
     assert merged.lookback_hours == 72
     assert merged.refresh_min_interval_hours == 1.5
     assert merged.show_hn_min_points == 50
+    assert merged.concurrency == 6
+    assert merged.max_context_chars == 80000
+    assert merged.full_batch_max_items == 10
+    assert merged.full_batch_max_chars == 4000
 
 
 def test_translate_full_comments_preserves_hierarchy_and_deleted_parents() -> None:

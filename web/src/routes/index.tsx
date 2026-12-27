@@ -5,7 +5,7 @@ import { Masthead } from '~/components/Masthead'
 import { WireList } from '~/components/WireList'
 import { useReaderState } from '~/lib/local-state'
 import { fetchFeedList } from '~/lib/server-fns'
-import type { ChannelFilter, FeedItem, FeedListResult, SortMode } from '~/lib/types'
+import { toItemId, toPostSlug, type ChannelFilter, type FeedItem, type FeedListResult, type SortMode } from '~/lib/types'
 
 const PAGE_SIZE = 40
 interface HomeSearchParams {
@@ -22,7 +22,7 @@ export const Route = createFileRoute('/')({
     cat: typeof s.cat === 'string' && s.cat !== 'all' ? s.cat : undefined,
     tag: typeof s.tag === 'string' && s.tag.trim() ? s.tag.trim() : undefined,
     sort: s.sort === 'score' || s.sort === 'comments' || s.sort === 'latest' ? s.sort : undefined,
-    post: typeof s.post === 'string' && s.post.trim() ? s.post.trim() : undefined,
+    post: typeof s.post === 'string' && s.post.trim() ? toPostSlug(s.post) : undefined,
   }),
   loaderDeps: ({ search }) => ({ type: search.type, cat: search.cat, tag: search.tag, sort: search.sort }),
   loader: ({ deps }) => fetchFeedList({ data: { ...deps, type: deps.type ?? 'all', sort: deps.sort ?? 'latest', limit: PAGE_SIZE } }),
@@ -37,7 +37,7 @@ function HomeReader() {
 
   const [mobileReading, setMobileReading] = useState(Boolean(search.post))
   const [scrollSignal, setScrollSignal] = useState<{ id: string; seq: number } | null>(null)
-  const [selectedId, setSelectedId] = useState<string | null>(search.post ?? data.items[0]?.id ?? null)
+  const [selectedId, setSelectedId] = useState<string | null>(search.post ? toItemId(search.post) : data.items[0]?.id ?? null)
   const [pages, setPages] = useState<{ base: FeedListResult; extra: FeedItem[]; nextCursor: string | null }>(() => ({
     base: data,
     extra: [],
@@ -57,7 +57,7 @@ function HomeReader() {
     setLoadMoreError(false)
   }, [data])
   useEffect(() => {
-    if (search.post) setSelectedId(search.post)
+    if (search.post) setSelectedId(toItemId(search.post))
   }, [search.post])
 
   const isDeep = search.type === 'deep'
@@ -100,7 +100,7 @@ function HomeReader() {
       setMobileReading(true)
       if (!isDeep) markRead(item.id)
       if (scrollIntoView) setScrollSignal((p) => ({ id: item.id, seq: (p?.seq ?? 0) + 1 }))
-      navigate({ search: (prev) => ({ ...prev, post: item.id }), replace: true })
+      navigate({ search: (prev) => ({ ...prev, post: item.external_id }), replace: true })
     },
     [isDeep, markRead, navigate],
   )

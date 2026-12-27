@@ -3,9 +3,10 @@ import { DeepSheet } from '~/components/DeepSheet'
 import { SubpageMasthead } from '~/components/Masthead'
 import { useReaderState } from '~/lib/local-state'
 import { fetchItemById } from '~/lib/server-fns'
+import { toItemId } from '~/lib/types'
 
 export const Route = createFileRoute('/post/$id')({
-  loader: ({ params }) => fetchItemById({ data: { id: decodeURIComponent(params.id) } }),
+  loader: ({ params }) => fetchItemById({ data: { id: toItemId(params.id) } }),
   head: ({ loaderData }) => ({
     meta: loaderData
       ? [

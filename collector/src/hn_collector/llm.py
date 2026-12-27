@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
 _HEAD = "You are a senior Chinese technical editor"
-_JSON_ONLY = "Output STRICT valid JSON only (no markdown fences)."
+_JSON_ONLY = 'Output STRICT valid JSON only (no markdown fences). Escape every double quote (\\") and backslash (\\\\) inside JSON string values; prefer Chinese quotation marks 「」 in Chinese prose.'
 _STYLE = "Write crisp, idiomatic Simplified Chinese; keep standard tech terms (SQLite, ASIC, Rust, LLM, etc.) in English."
 _CATEGORY_RULE = "category (EXACTLY ONE): ai | programming | systems | opensource | web | data | security | hardware | business | science | culture | other."
 _STANCE_RULE = "stance (EXACTLY ONE): insight (practitioner experience, deep breakdown, OP clarification) | skeptical (critique/pushback) | debate (active clash of opposing views inside the thread) | support (endorsement) | related (history, alternatives, tangent)."
@@ -71,7 +71,13 @@ Rules:
 - Return an exact `ref` entry for every `[N]` target comment.
 JSON: {{"translations":[{{"ref":1,"zh":""}}]}}"""
 
-FULL_BATCH_MAX_ITEMS, FULL_BATCH_MAX_CHARS = 25, 10_000
+def _strip_json_fences(raw: str) -> str:
+    s = raw.strip()
+    if s.startswith("```"):
+        s = s.split("\n", 1)[1] if "\n" in s else s[3:]
+        if s.endswith("```"):
+            s = s[:-3]
+    return s.strip()
 
 
 @dataclass
@@ -143,13 +149,17 @@ def _prepare_full_comment_entries(
     return entries, by_id
 
 
-def _chunk_comment_entries(entries: list[_FlatCommentEntry]) -> list[list[_FlatCommentEntry]]:
+def _chunk_comment_entries(
+    entries: list[_FlatCommentEntry],
+    max_items: int,
+    max_chars: int,
+) -> list[list[_FlatCommentEntry]]:
     batches: list[list[_FlatCommentEntry]] = []
     cur: list[_FlatCommentEntry] = []
     cur_chars = 0
     for e in entries:
         cost = len(e.text) + 32
-        if cur and (len(cur) >= FULL_BATCH_MAX_ITEMS or cur_chars + cost > FULL_BATCH_MAX_CHARS):
+        if cur and (len(cur) >= max_items or cur_chars + cost > max_chars):
             batches.append(cur)
             cur, cur_chars = [], 0
         cur.append(e)
@@ -221,7 +231,7 @@ class LlmSynthesizer:
             api_key=config.openai_api_key,
             base_url=config.openai_base_url,
             timeout=180.0,
-            max_retries=2,
+            max_retries=0,
         )
 
     def _build_kwargs(self, messages: list[dict[str, str]]) -> dict[str, Any]:
@@ -244,7 +254,7 @@ class LlmSynthesizer:
         if resp.usage:
             usage.prompt_tokens += int(resp.usage.prompt_tokens or 0)
             usage.completion_tokens += int(resp.usage.completion_tokens or 0)
-        return schema.model_validate(json.loads(resp.choices[0].message.content or ""))
+        return schema.model_validate(json.loads(_strip_json_fences(resp.choices[0].message.content or "")))
 
     async def summarize_article(self, c: HnCandidate, article_text: str, usage: LlmUsage) -> LlmArticleOutput:
         user = f"Title: {c.title_original}\nType: {c.hn_type} | Domain: {c.domain or 'HN'} | Author: {c.author or 'unknown'}\n\n=== ARTICLE ===\n{article_text}"
@@ -315,27 +325,20 @@ class LlmSynthesizer:
 
         async def run_batch(batch: list[_FlatCommentEntry]) -> None:
             async with sem:
-                got: dict[int, str] = {}
-                pending = batch
-                for attempt in range(2):
-                    try:
-                        out = await self._call_json(
-                            FULL_TRANSLATE_SYSTEM_PROMPT,
-                            format_batch(pending),
-                            LlmCommentTranslationBatch,
-                            usage,
-                        )
-                        got.update({item.ref: z for item in out.translations if (z := item.zh.strip())})
-                    except Exception as exc:
-                        if attempt == 0:
-                            raise
-                        logger.warning("Retry for %d missing comment translations failed: %s", len(pending), exc)
-                    pending = [e for e in batch if e.ref not in got]
-                    if not pending:
-                        break
-                zh_map.update(got)
+                out = await self._call_json(
+                    FULL_TRANSLATE_SYSTEM_PROMPT,
+                    format_batch(batch),
+                    LlmCommentTranslationBatch,
+                    usage,
+                )
+                zh_map.update({item.ref: z for item in out.translations if (z := item.zh.strip())})
 
-        await asyncio.gather(*(run_batch(b) for b in _chunk_comment_entries(to_translate)))
+        batches = _chunk_comment_entries(
+            to_translate,
+            self.config.full_batch_max_items,
+            self.config.full_batch_max_chars,
+        )
+        await asyncio.gather(*(run_batch(b) for b in batches))
         if not zh_map:
             raise RuntimeError("Full comment translation returned zero translated items")
         return _hydrate_full_tree(raw_roots, by_id, zh_map)

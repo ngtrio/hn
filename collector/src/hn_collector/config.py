@@ -5,14 +5,19 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+_INT = lambda v: int(round(float(v)))
 _REMOTE_CASTS: dict[str, Any] = {
-    "story_min_points": lambda v: int(round(float(v))),
-    "show_hn_min_points": lambda v: int(round(float(v))),
-    "ask_hn_min_points": lambda v: int(round(float(v))),
-    "lookback_hours": lambda v: int(round(float(v))),
-    "refresh_min_new_comments": lambda v: int(round(float(v))),
+    "story_min_points": _INT,
+    "show_hn_min_points": _INT,
+    "ask_hn_min_points": _INT,
+    "lookback_hours": _INT,
+    "refresh_min_new_comments": _INT,
     "refresh_min_interval_hours": float,
-    "max_items_per_run": lambda v: int(round(float(v))),
+    "max_items_per_run": _INT,
+    "concurrency": lambda v: max(1, _INT(v)),
+    "max_context_chars": lambda v: max(0, _INT(v)),
+    "full_batch_max_items": lambda v: max(1, _INT(v)),
+    "full_batch_max_chars": lambda v: max(500, _INT(v)),
 }
 
 
@@ -42,10 +47,8 @@ class CollectorConfig:
     openai_reasoning_effort: str | None = field(default_factory=lambda: _env("OPENAI_REASONING_EFFORT", str))
     openai_temperature: float | None = field(default_factory=lambda: _env("OPENAI_TEMPERATURE", float))
     github_token: str | None = field(default_factory=lambda: _env("GITHUB_TOKEN", str))
-    concurrency: int = field(default_factory=lambda: max(1, _env("CONCURRENCY", int, 4)))
-    max_context_chars: int = field(default_factory=lambda: _env("MAX_CONTEXT_CHARS", int, 0))
 
-    # Thresholds managed via /admin (D1 collector_settings); defaults used for local --dry-run / fallback
+    # Collection, concurrency & batching knobs managed via /admin (D1 collector_settings); defaults for local --dry-run
     story_min_points: int = 100
     show_hn_min_points: int = 50
     ask_hn_min_points: int = 50
@@ -53,6 +56,10 @@ class CollectorConfig:
     refresh_min_new_comments: int = 30
     refresh_min_interval_hours: float = 2.0
     max_items_per_run: int = 20
+    concurrency: int = 4
+    max_context_chars: int = 0
+    full_batch_max_items: int = 15
+    full_batch_max_chars: int = 6000
 
     @classmethod
     def from_env(cls) -> CollectorConfig:
