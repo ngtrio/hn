@@ -279,9 +279,7 @@ def test_run_collector_respects_concurrency_and_limit(monkeypatch) -> None:
 
 def test_parse_hn_external_id_and_remote_settings() -> None:
     assert parse_hn_external_id("50818230") == "50818230"
-    assert parse_hn_external_id("hn:50818230") == "50818230"
     assert parse_hn_external_id("https://news.ycombinator.com/item?id=50818230") == "50818230"
-    assert parse_hn_external_id("https://hn.ngtrio.com/post/hn:50818230") == "50818230"
     assert parse_hn_external_id("https://hn.ngtrio.com/post/50818230") == "50818230"
     assert parse_hn_external_id("https://hn.ngtrio.com/?post=50818230") == "50818230"
 

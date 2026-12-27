@@ -46,7 +46,6 @@ export interface FeedItem {
   model_name: string | null
   published_at: string
   ingested_at: string
-  ingested_date: string
   metrics_updated_at: string
 }
 
@@ -80,32 +79,111 @@ export interface SyncRunRecord {
   prompt_tokens: number
   completion_tokens: number
   model_name: string | null
+  error_summary: string | null
+}
+
+export interface StatsDailyPoint {
+  date: string
+  label: string
+  promptTokens: number
+  completionTokens: number
+  llmCalls: number
+  newItems: number
+  refreshedComments: number
+  avgDurationMs: number
+  extractionOkRate: number | null
+  errorRuns: number
+  partialRuns: number
+}
+
+export interface StatsCalendarDay {
+  date: string
+  monthLabel: string | null
+  weekday: number
+  weekIndex: number
+  count: number
+  tokens: number
+  topStoryTitle: string | null
+  topStoryScore: number
+  level: 0 | 1 | 2 | 3 | 4
+}
+
+export interface StatsWeekHourCell {
+  weekday: number
+  hour: number
+  items: number
+  avgScore: number
+  level: 0 | 1 | 2 | 3 | 4
+}
+
+export type StatsRangeKey = '7d' | '30d'
+
+export interface StatsCategoryStat {
+  id: CategoryId
+  label: string
+  shortLabel: string
+  count: number
+  prevCount: number
+  pct: number
+  avgScore: number
+  deepCount: number
+  dailyCounts: number[]
+  topStoryTitle: string | null
+  topStoryScore: number
+}
+
+export interface StatsDomainStat {
+  domain: string
+  count: number
+  okRate: number
+  avgScore: number
+  avgComments: number
+}
+
+export interface StatsWindowData {
+  days: number
+  startDate: string
+  endDate: string
+  items: number
+  prevItems: number
+  deepItems: number
+  showHn: number
+  askHn: number
+  extractionOk: number
+  extractionRestricted: number
+  prevExtractionOk: number
+  prevExtractionRestricted: number
+  tokens: number
+  prevTokens: number
+  promptTokens: number
+  completionTokens: number
+  llmCalls: number
+  refreshed: number
+  prevRefreshed: number
+  runCount: number
+  okRunCount: number
+  p50DurationMs: number
+  p95DurationMs: number
+  maxDurationMs: number
+  prevP50DurationMs: number
+  categoryStats: StatsCategoryStat[]
+  topDomains: StatsDomainStat[]
 }
 
 export interface StatsSummary {
   totalItems: number
-  items24h: number
-  items7d: number
-  extractionOk7d: number
-  extractionRestricted7d: number
-  llmCalls24h: number
-  promptTokens24h: number
-  completionTokens24h: number
-  tokens7d: number
-  tokens30d: number
+  lastRun: SyncRunRecord | null
+  windows: Record<StatsRangeKey, StatsWindowData>
   recentRuns: SyncRunRecord[]
+  recentRunsOldestDate: string | null
+  dailySeries30d: StatsDailyPoint[]
+  calendar196d: StatsCalendarDay[]
+  calendarStartDate: string
+  calendarEndDate: string
+  weekHourMatrix: StatsWeekHourCell[]
 }
 
-export const toPostSlug = (id: string): string => {
-  let s = id.trim()
-  try { s = decodeURIComponent(s) } catch {}
-  return s.replace(/^hn:/i, '')
-}
-
-export const toItemId = (raw: string): string => {
-  const slug = toPostSlug(raw)
-  return /^\d+$/.test(slug) ? `hn:${slug}` : slug
-}
+export const toItemId = (externalId: string): string => `hn:${externalId.trim()}`
 
 export interface CollectorSettings {
   story_min_points: number
@@ -178,7 +256,7 @@ export type UpsertFullItemInput = Omit<
 export type RefreshCommentsItemInput = Pick<
   FeedItem,
   'id' | 'comment_consensus_zh' | 'featured_threads' | 'score' | 'num_comments' | 'last_summarized_comments' | 'metrics_updated_at'
-> & { last_comment_refreshed_at: string; model_name?: string | null }
+> & { last_comment_refreshed_at: string; model_name: string }
 
 export type UpdateMetricsItemInput = Pick<FeedItem, 'id' | 'score' | 'num_comments' | 'metrics_updated_at'>
 

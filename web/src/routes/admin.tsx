@@ -88,7 +88,7 @@ function TrackedItemRow({
           </a>
         </div>
         <div className="adm-item-meta tnum">
-          <span>hn:{item.external_id}</span>
+          <span>#{item.external_id}</span>
           <span>·</span>
           <span>更新于 {item.full_comments_updated_at ? <Time iso={item.full_comments_updated_at} mode="full" /> : '—'}</span>
         </div>

@@ -1,10 +1,10 @@
 import { Link } from '@tanstack/react-router'
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { getCategoryShortLabel, STANCE_LABELS } from '~/lib/categories'
-import { adminFetch, useAdminToken, useDismiss } from '~/lib/local-state'
+import { adminFetch, scrollToTop, useAdminToken, useDismiss } from '~/lib/local-state'
 import { fetchFullComments } from '~/lib/server-fns'
 import type { CommentThread, FeedItem, ManualJobRecord } from '~/lib/types'
-import { BilingualIcon, CheckIcon, CommentIcon, ExternalLinkIcon, LinkIcon, MoreIcon, ReadStateIcon } from './icons'
+import { ArrowUpIcon, BilingualIcon, CheckIcon, CommentIcon, ExternalLinkIcon, LinkIcon, MoreIcon, ReadStateIcon } from './icons'
 import { Time } from './Time'
 
 interface DeepSheetProps {
@@ -14,6 +14,7 @@ interface DeepSheetProps {
   hideReadToggle?: boolean
   showEn: boolean
   standalone?: boolean
+  scrollTopSignal?: number
   onToggleRead: (item: FeedItem) => void
   onToggleShowEn: () => void
   onSelectTag?: (tag: string) => void
@@ -78,6 +79,7 @@ export function DeepSheet({
   hideReadToggle = false,
   showEn,
   standalone = false,
+  scrollTopSignal,
   onToggleRead,
   onToggleShowEn,
   onSelectTag,
@@ -111,6 +113,16 @@ export function DeepSheet({
     setProgress(max > 4 ? Math.min(100, Math.round((top / max) * 100)) : 0)
     setPastTitle(top > threshold)
   }, [])
+
+  const handleScrollTop = useCallback(
+    () => scrollToTop(standalone ? window : scrollRef.current),
+    [standalone],
+  )
+
+  useEffect(() => {
+    if (!scrollTopSignal) return
+    handleScrollTop()
+  }, [scrollTopSignal, handleScrollTop])
 
   useEffect(() => {
     setCollapsed(new Set())
@@ -258,7 +270,11 @@ export function DeepSheet({
       <div className="sheet-bar-left">
         {onMobileBack && <button type="button" className="sheet-mobile-back" onClick={onMobileBack}>← 返回</button>}
         {pastTitle ? (
-          <span className="sheet-mini-title ellipsis">{item.title_zh}</span>
+          <button type="button" className="sheet-top-btn" title="回到顶部 (t)" aria-label="回到顶部" onClick={handleScrollTop}>
+            <span className="sheet-top-ic" aria-hidden="true"><ArrowUpIcon size={11.5} /></span>
+            <span className="sheet-mini-title ellipsis">{item.title_zh}</span>
+            <span className="sheet-top-pct tnum">{progress}%</span>
+          </button>
         ) : (
           <div className="meta-line sheet-bar-meta">
             {metaLine}

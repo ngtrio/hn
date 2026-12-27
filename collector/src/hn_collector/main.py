@@ -5,7 +5,7 @@ import asyncio
 import logging
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Literal
 from urllib.parse import urlparse
 
@@ -24,7 +24,6 @@ from .llm import LlmSynthesizer, LlmUsage
 from .models import ExistingItemState, ExtractionResult, HnCandidate, HydratedCommentThread, RawCommentNode
 
 TriageAction = Literal["NEW", "REFRESH_COMMENTS", "METRICS_ONLY"]
-SHANGHAI_TZ = timezone(timedelta(hours=8))
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 for _noisy in ("httpx", "httpcore", "openai"):
     logging.getLogger(_noisy).setLevel(logging.WARNING)
@@ -122,7 +121,6 @@ async def _synthesize_new_item(
     ref_index: dict[int, RawCommentNode],
     usage: LlmUsage,
     now_iso: str,
-    today_cst: str,
     model_name: str,
 ) -> dict[str, Any]:
     if ext.status == "restricted" or not ext.text:
@@ -148,7 +146,6 @@ async def _synthesize_new_item(
         "extraction_reason": ext.reason,
         "last_summarized_comments": cand.num_comments,
         "ingested_at": now_iso,
-        "ingested_date": today_cst,
     }
 
 
@@ -195,7 +192,7 @@ async def run_scheduled_sync(
         logger.warning("OPENAI_API_KEY not set — skipping LLM synthesis")
 
     now = datetime.now(timezone.utc)
-    now_iso, today_cst = now.isoformat(), now.astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d")
+    now_iso = now.isoformat()
     upsert_full: list[dict[str, Any]] = []
     refresh_comments: list[dict[str, Any]] = []
     update_metrics: list[dict[str, Any]] = []
@@ -262,7 +259,7 @@ async def run_scheduled_sync(
                         return
                     if synth:
                         upsert_full.append(
-                            await _synthesize_new_item(synth, cand, ext, transcript, ref_index, usage, now_iso, today_cst, cfg.openai_model)
+                            await _synthesize_new_item(synth, cand, ext, transcript, ref_index, usage, now_iso, cfg.openai_model)
                         )
                 elif action == "REFRESH_COMMENTS":
                     _, roots = await fetch_comment_tree(http, cand.external_id)
@@ -367,7 +364,7 @@ async def run_single_deep_read(
         raise RuntimeError("OPENAI_API_KEY is required for single-item synthesis")
 
     now = datetime.now(timezone.utc)
-    now_iso, today_cst = now.isoformat(), now.astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d")
+    now_iso = now.isoformat()
     payload: dict[str, Any] = {}
     full_count = 0
 
@@ -376,14 +373,14 @@ async def run_single_deep_read(
             ext = await extract_article(http, cand.url, cand.story_text or story_text, cfg.github_token, cfg.max_context_chars)
             if full_comments:
                 item_row, (full_threads, full_count) = await asyncio.gather(
-                    _synthesize_new_item(synth, cand, ext, transcript, ref_index, usage, now_iso, today_cst, cfg.openai_model),
+                    _synthesize_new_item(synth, cand, ext, transcript, ref_index, usage, now_iso, cfg.openai_model),
                     synth.translate_full_comments(cand, roots, usage),
                 )
                 payload["upsert_full_comments"] = [
                     {"id": cand.item_id, "full_threads": _dump_threads(full_threads), "full_comments_count": full_count, "updated_at": now_iso}
                 ]
             else:
-                item_row = await _synthesize_new_item(synth, cand, ext, transcript, ref_index, usage, now_iso, today_cst, cfg.openai_model)
+                item_row = await _synthesize_new_item(synth, cand, ext, transcript, ref_index, usage, now_iso, cfg.openai_model)
             payload["upsert_full"] = [item_row]
         else:
             should_refresh_featured = not full_comments or (

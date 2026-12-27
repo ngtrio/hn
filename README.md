@@ -6,7 +6,7 @@ Live: [hn.ngtrio.com](https://hn.ngtrio.com)
 
 ## Features
 
-- **Two-pane reading**: Browse stories on the left and read structured Chinese digests on the right, with keyboard shortcuts (`j`/`k`, `o`, `c`, `u`).
+- **Two-pane reading**: Browse stories on the left and read structured Chinese digests on the right, with keyboard shortcuts (`j`/`k`, `o`, `c`, `u`, `t`).
 - **Article & discussion synthesis**: Summarizes full articles alongside community consensus and topic-grouped comment threads with original English text.
 - **On-demand full comment translation (`/admin`)**: Trigger full comment-tree translation for any HN post via `/admin` (or silently from the reading pane once authenticated) and tune collection thresholds online.
 - **Filtering**: Filter by category, Show HN / Ask HN, tags, and unread status.

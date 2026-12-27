@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CATEGORIES, getCategoryShortLabel } from '~/lib/categories'
-import { useDismiss, type ReaderPrefs } from '~/lib/local-state'
-import { formatDateGroupLabel } from '~/lib/time'
+import { scrollToTop, useDismiss, type ReaderPrefs } from '~/lib/local-state'
+import { formatDateGroupLabel, toUtc8Date } from '~/lib/time'
 import type { FeedItem, SortMode } from '~/lib/types'
-import { ChevronDownIcon, CloseIcon, DensityCompactIcon, DensityRichIcon } from './icons'
+import { ArrowUpIcon, ChevronDownIcon, CloseIcon, DensityCompactIcon, DensityRichIcon } from './icons'
 import { Time } from './Time'
 
 const SORT_CYCLE: SortMode[] = ['latest', 'score', 'comments']
 const SORT_LABELS: Record<SortMode, string> = { latest: '最新', score: '高赞', comments: '热议' }
 
 interface WireListProps {
-  items: FeedItem[]; selectedId: string | null; scrollSignal: { id: string; seq: number } | null
+  items: FeedItem[]; selectedId: string | null; scrollSignal: { id: string; seq: number } | null; scrollTopSignal?: number
   filter: { cat?: string; tag?: string; sort?: SortMode }; isDeep?: boolean
   prefs: Pick<ReaderPrefs, 'hideRead' | 'wireDensity'>; readIds: Set<string>
   hasMore: boolean; loadingMore: boolean; loadMoreError: boolean
@@ -21,18 +21,33 @@ interface WireListProps {
 }
 
 export function WireList({
-  items, selectedId, scrollSignal, filter, isDeep = false, prefs, readIds, hasMore, loadingMore, loadMoreError,
+  items, selectedId, scrollSignal, scrollTopSignal, filter, isDeep = false, prefs, readIds, hasMore, loadingMore, loadMoreError,
   onSelect, onFilter, onUpdatePrefs, onLoadMore, onResetFilters,
 }: WireListProps) {
   const listRef = useRef<HTMLElement>(null)
   const barRef = useRef<HTMLDivElement>(null)
   const [catOpen, setCatOpen] = useState(false)
+  const [scrolled, setScrolled] = useState(false)
   const closeCat = useCallback(() => setCatOpen(false), [])
 
   useEffect(() => {
     if (!scrollSignal || !listRef.current) return
     listRef.current.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(scrollSignal.id)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [scrollSignal])
+
+  useEffect(() => {
+    if (!scrollTopSignal) return
+    scrollToTop(listRef.current)
+  }, [scrollTopSignal])
+
+  useEffect(() => {
+    if (listRef.current) listRef.current.scrollTop = 0
+    setScrolled(false)
+  }, [isDeep, filter.cat, filter.tag, filter.sort])
+
+  useEffect(() => {
+    setScrolled((listRef.current?.scrollTop ?? 0) > 200)
+  }, [items.length])
 
   useDismiss(catOpen, barRef, closeCat)
 
@@ -51,9 +66,10 @@ export function WireList({
     } else if (sort === 'latest') {
       const byDate = new Map<string, FeedItem[]>()
       for (const item of items) {
-        const arr = byDate.get(item.ingested_date) ?? []
+        const day = toUtc8Date(item.ingested_at)
+        const arr = byDate.get(day) ?? []
         arr.push(item)
-        byDate.set(item.ingested_date, arr)
+        byDate.set(day, arr)
       }
       for (const [d, rows] of byDate) groups.push({ label: formatDateGroupLabel(d), rows })
     } else {
@@ -89,6 +105,17 @@ export function WireList({
           <button type="button" className="icon-btn sm tip" data-tip={densityTip} aria-label={densityTip} onClick={() => onUpdatePrefs({ wireDensity: prefs.wireDensity === 'rich' ? 'compact' : 'rich' })}>
             {prefs.wireDensity === 'rich' ? <DensityRichIcon /> : <DensityCompactIcon />}
           </button>
+          {scrolled && (
+            <button
+              type="button"
+              className="icon-btn sm tip wire-top-btn"
+              data-tip="回到列表顶部"
+              aria-label="回到列表顶部"
+              onClick={() => scrollToTop(listRef.current)}
+            >
+              <ArrowUpIcon size={13} />
+            </button>
+          )}
           <span className="tnum muted wire-pos">{posBadge}</span>
         </div>
 
@@ -104,7 +131,7 @@ export function WireList({
         )}
       </div>
 
-      <aside className="wire-col no-scroll" ref={listRef}>
+      <aside className="wire-col no-scroll" ref={listRef} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 200)}>
         {!items.length ? (
           <div className="empty-state">
             <div>{isDeep ? '暂无深读文章，可在文章讨论区点击「开启深读」加入' : prefs.hideRead && hasMore ? '已加载的电讯条目均已读完' : '暂无匹配的电讯条目'}</div>

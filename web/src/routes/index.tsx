@@ -5,7 +5,7 @@ import { Masthead } from '~/components/Masthead'
 import { WireList } from '~/components/WireList'
 import { useReaderState } from '~/lib/local-state'
 import { fetchFeedList } from '~/lib/server-fns'
-import { toItemId, toPostSlug, type ChannelFilter, type FeedItem, type FeedListResult, type SortMode } from '~/lib/types'
+import { toItemId, type ChannelFilter, type FeedItem, type FeedListResult, type SortMode } from '~/lib/types'
 
 const PAGE_SIZE = 40
 interface HomeSearchParams {
@@ -22,7 +22,7 @@ export const Route = createFileRoute('/')({
     cat: typeof s.cat === 'string' && s.cat !== 'all' ? s.cat : undefined,
     tag: typeof s.tag === 'string' && s.tag.trim() ? s.tag.trim() : undefined,
     sort: s.sort === 'score' || s.sort === 'comments' || s.sort === 'latest' ? s.sort : undefined,
-    post: typeof s.post === 'string' && s.post.trim() ? toPostSlug(s.post) : undefined,
+    post: typeof s.post === 'string' && /^\d+$/.test(s.post.trim()) ? s.post.trim() : undefined,
   }),
   loaderDeps: ({ search }) => ({ type: search.type, cat: search.cat, tag: search.tag, sort: search.sort }),
   loader: ({ deps }) => fetchFeedList({ data: { ...deps, type: deps.type ?? 'all', sort: deps.sort ?? 'latest', limit: PAGE_SIZE } }),
@@ -37,6 +37,8 @@ function HomeReader() {
 
   const [mobileReading, setMobileReading] = useState(Boolean(search.post))
   const [scrollSignal, setScrollSignal] = useState<{ id: string; seq: number } | null>(null)
+  const [wireScrollTopSeq, setWireScrollTopSeq] = useState(0)
+  const [sheetScrollTopSeq, setSheetScrollTopSeq] = useState(0)
   const [selectedId, setSelectedId] = useState<string | null>(search.post ? toItemId(search.post) : data.items[0]?.id ?? null)
   const [pages, setPages] = useState<{ base: FeedListResult; extra: FeedItem[]; nextCursor: string | null }>(() => ({
     base: data,
@@ -108,7 +110,16 @@ function HomeReader() {
   const resetAll = () => {
     updatePrefs({ hideRead: false })
     setMobileReading(false)
+    setWireScrollTopSeq((n) => n + 1)
     navigate({ search: {} })
+  }
+
+  const handleSelectType = (type: ChannelFilter) => {
+    if (type === (search.type ?? 'all')) {
+      setWireScrollTopSeq((n) => n + 1)
+      return
+    }
+    patchSearch({ type: type === 'all' ? undefined : type, post: undefined })
   }
 
   useEffect(() => {
@@ -126,6 +137,7 @@ function HomeReader() {
       } else if (e.key === 'u' && activeItem && !isDeep) toggleRead(activeItem)
       else if (e.key === 'o' && activeItem?.url) window.open(activeItem.url, '_blank', 'noopener,noreferrer')
       else if (e.key === 'c' && activeItem) window.open(activeItem.discussion_url, '_blank', 'noopener,noreferrer')
+      else if (e.key === 't' && activeItem) setSheetScrollTopSeq((n) => n + 1)
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
@@ -136,7 +148,7 @@ function HomeReader() {
       <Masthead
         hnType={search.type ?? 'all'}
         theme={prefs.theme}
-        onSelectType={(type) => patchSearch({ type: type === 'all' ? undefined : type, post: undefined })}
+        onSelectType={handleSelectType}
         onToggleTheme={toggleTheme}
         onResetAll={resetAll}
       />
@@ -146,6 +158,7 @@ function HomeReader() {
             items={visibleItems}
             selectedId={activeItem?.id ?? null}
             scrollSignal={scrollSignal}
+            scrollTopSignal={wireScrollTopSeq}
             filter={search}
             isDeep={isDeep}
             prefs={prefs}
@@ -165,6 +178,7 @@ function HomeReader() {
             isRead={activeItem ? readIds.has(activeItem.id) : false}
             hideReadToggle={isDeep}
             showEn={prefs.showEn}
+            scrollTopSignal={sheetScrollTopSeq}
             onToggleRead={toggleRead}
             onToggleShowEn={() => updatePrefs({ showEn: !prefs.showEn })}
             onSelectTag={(tag) => patchSearch({ tag: search.tag?.toLowerCase() === tag.toLowerCase() ? undefined : tag, post: undefined })}

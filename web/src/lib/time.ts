@@ -22,6 +22,13 @@ export function formatDateTimeTz(iso: string, local = false): string {
   return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute} UTC+8`
 }
 
+export function toUtc8Date(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10)
+  const p = shanghaiParts(d)
+  return `${p.year}-${p.month}-${p.day}`
+}
+
 export function formatDateGroupLabel(dateStr: string): string {
   const day = (ms: number) => {
     const p = shanghaiParts(new Date(ms))

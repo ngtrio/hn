@@ -17,7 +17,7 @@ ALGOLIA_SEARCH = "https://hn.algolia.com/api/v1/search_by_date"
 ALGOLIA_SEARCH_QUERY = "https://hn.algolia.com/api/v1/search"
 ALGOLIA_ITEM = "https://hn.algolia.com/api/v1/items/{}"
 SKIP_TEXTS = {"[deleted]", "[dead]", "[flagged]"}
-_HN_ID_RE = re.compile(r"^(?:hn:)?(\d+)$|[?&](?:id|post)=(?:hn:)?(\d+)|/post/(?:hn:)?(\d+)|/items?/(\d+)", re.IGNORECASE)
+_HN_ID_RE = re.compile(r"^(\d+)$|[?&](?:id|post)=(\d+)|/post/(\d+)|/items?/(\d+)", re.IGNORECASE)
 
 
 def _str(d: dict, key: str) -> str | None:

@@ -1,4 +1,4 @@
-import { isCategoryId } from './categories'
+import { CATEGORIES, isCategoryId, type CategoryId } from './categories'
 import {
   DEFAULT_COLLECTOR_SETTINGS,
   type AdminItemSummary,
@@ -14,16 +14,23 @@ import {
   type ManualJobRecord,
   type ManualJobType,
   type SortMode,
+  type StatsCalendarDay,
+  type StatsCategoryStat,
+  type StatsDailyPoint,
+  type StatsDomainStat,
   type StatsSummary,
+  type StatsWeekHourCell,
+  type StatsWindowData,
   type SyncRunInput,
   type SyncRunRecord,
 } from './types'
 
 const FULL_COMMENTS_CHUNK_CHARS = 45_000
 const STALE_JOB_MINUTES = 30
+const STATS_CACHE_KEY = 'summary'
 const ADMIN_ITEM_COLS =
   'id, external_id, hn_type, title_zh, title_original, score, num_comments, full_comments_count, full_comments_updated_at, ingested_at'
-const TRACKED_DEEP_SQL = `SELECT ${ADMIN_ITEM_COLS} FROM items WHERE full_comments_count > 0 ORDER BY full_comments_updated_at DESC, ingested_at DESC LIMIT 200`
+const TRACKED_DEEP_SQL = `SELECT ${ADMIN_ITEM_COLS} FROM items WHERE full_comments_count > 0 ORDER BY full_comments_updated_at DESC, published_at DESC, id DESC LIMIT 200`
 
 type RawItemRow = Omit<
   FeedItem,
@@ -49,14 +56,12 @@ function hydrateItem(row: RawItemRow): FeedItem {
   const { tags_json, article_points_json, featured_threads_json, ...rest } = row
   return {
     ...rest,
-    hn_type: (row.hn_type as HnType) || 'story',
-    category: isCategoryId(row.category) ? row.category : 'other',
+    hn_type: row.hn_type as HnType,
+    category: row.category as CategoryId,
     tags: parseJson<string[]>(tags_json, []),
     article_points_zh: parseJson<string[]>(article_points_json, []),
     featured_threads: parseJson<CommentThread[]>(featured_threads_json, []),
-    full_comments_count: Number(row.full_comments_count ?? 0),
-    full_comments_updated_at: row.full_comments_updated_at ?? null,
-    extraction_status: (row.extraction_status as ExtractionStatus) || 'html',
+    extraction_status: row.extraction_status as ExtractionStatus,
   }
 }
 
@@ -67,7 +72,7 @@ function encodeCursor(sort: SortMode, item: FeedItem, deepLatest: boolean): stri
       : sort === 'comments'
         ? item.num_comments
         : deepLatest
-          ? (item.full_comments_updated_at ?? item.ingested_at)
+          ? item.full_comments_updated_at!
           : item.ingested_at
   return JSON.stringify({ s: deepLatest ? 'deep_latest' : sort, v, p: item.published_at, id: item.id })
 }
@@ -115,7 +120,7 @@ export async function listItems(db: D1Database, query: FeedQuery = {}): Promise<
     bindings.push(tag)
   }
   if (query.type === 'show_hn' || query.type === 'ask_hn') {
-    where.push('i.hn_type = ?')
+    where.push("i.hn_type != 'story' AND i.hn_type = ?")
     bindings.push(query.type)
   }
   if (isDeep) where.push('i.full_comments_count > 0')
@@ -208,9 +213,9 @@ export async function ingestBatch(db: D1Database, payload: IngestBatchPayload) {
              id, external_id, hn_type, url, discussion_url, domain, author, title_original,
              title_zh, tldr_zh, category, tags_json, article_points_json, comment_consensus_zh,
              featured_threads_json, extraction_status, extraction_reason, score, num_comments,
-             last_summarized_comments, model_name, published_at, ingested_at, ingested_date, metrics_updated_at
+             last_summarized_comments, model_name, published_at, ingested_at, metrics_updated_at
            )
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET
              hn_type=excluded.hn_type, url=excluded.url, discussion_url=excluded.discussion_url,
              domain=excluded.domain, author=excluded.author, title_original=excluded.title_original,
@@ -246,7 +251,6 @@ export async function ingestBatch(db: D1Database, payload: IngestBatchPayload) {
           item.model_name,
           item.published_at,
           item.ingested_at,
-          item.ingested_date,
           item.metrics_updated_at,
         ),
       db.prepare('DELETE FROM item_tags WHERE item_id = ?').bind(item.id),
@@ -264,7 +268,7 @@ export async function ingestBatch(db: D1Database, payload: IngestBatchPayload) {
           `UPDATE items
            SET comment_consensus_zh=?, featured_threads_json=?, score=?, num_comments=?,
                last_summarized_comments=?, last_comment_refreshed_at=?, metrics_updated_at=?,
-               model_name=COALESCE(?, model_name)
+               model_name=?
            WHERE id=?`,
         )
         .bind(
@@ -275,7 +279,7 @@ export async function ingestBatch(db: D1Database, payload: IngestBatchPayload) {
           item.last_summarized_comments,
           item.last_comment_refreshed_at,
           item.metrics_updated_at,
-          item.model_name ?? null,
+          item.model_name,
           item.id,
         ),
     )
@@ -311,87 +315,582 @@ export async function ingestBatch(db: D1Database, payload: IngestBatchPayload) {
     fullCommentsSaved++
   }
 
-  if (stmts.length) await db.batch(stmts)
+  if (stmts.length) {
+    stmts.push(db.prepare('DELETE FROM stats_cache WHERE key = ?').bind(STATS_CACHE_KEY))
+    await db.batch(stmts)
+  }
   return { upserted, refreshed, metricsUpdated, fullCommentsSaved }
 }
 
 export async function recordSyncRun(db: D1Database, r: SyncRunInput): Promise<void> {
-  await db
-    .prepare(
-      `INSERT INTO sync_runs (
-         started_at, finished_at, duration_ms, status, discovered_count, new_summarized,
-         comments_refreshed, metrics_updated, extraction_ok, extraction_restricted,
-         llm_calls, prompt_tokens, completion_tokens, model_name, error_summary
-       )
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .bind(
-      r.started_at,
-      r.finished_at,
-      r.duration_ms,
-      r.status,
-      r.discovered_count,
-      r.new_summarized,
-      r.comments_refreshed,
-      r.metrics_updated,
-      r.extraction_ok,
-      r.extraction_restricted,
-      r.llm_calls,
-      r.prompt_tokens,
-      r.completion_tokens,
-      r.model_name,
-      r.error_summary,
-    )
-    .run()
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO sync_runs (
+           started_at, finished_at, duration_ms, status, discovered_count, new_summarized,
+           comments_refreshed, metrics_updated, extraction_ok, extraction_restricted,
+           llm_calls, prompt_tokens, completion_tokens, model_name, error_summary
+         )
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        r.started_at,
+        r.finished_at,
+        r.duration_ms,
+        r.status,
+        r.discovered_count,
+        r.new_summarized,
+        r.comments_refreshed,
+        r.metrics_updated,
+        r.extraction_ok,
+        r.extraction_restricted,
+        r.llm_calls,
+        r.prompt_tokens,
+        r.completion_tokens,
+        r.model_name,
+        r.error_summary,
+      ),
+    db.prepare('DELETE FROM stats_cache WHERE key = ?').bind(STATS_CACHE_KEY),
+  ])
+}
+
+const UTC8_MS = 8 * 3600_000
+const DAY_MS = 86_400_000
+const pad2 = (n: number) => String(n).padStart(2, '0')
+const toUtc8Date = (ms: number): string => {
+  const d = new Date(ms + UTC8_MS)
+  return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`
+}
+const toUtc8DayStartMs = (ms: number): number => Math.floor((ms + UTC8_MS) / DAY_MS) * DAY_MS - UTC8_MS
+// Strip fractional seconds & 'Z' so SQLite string comparison works identically for both 'Z' and '+00:00' UTC timestamps
+const toUtcIsoBound = (ms: number): string => new Date(ms).toISOString().slice(0, 19)
+const percentileAsc = (sorted: number[], p: number): number =>
+  sorted.length ? sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor(sorted.length * p)))] : 0
+
+const CAT_META = new Map<string, (typeof CATEGORIES)[number]>(CATEGORIES.map((c) => [c.id, c]))
+
+type LightStatsItemRow = {
+  id: string
+  ingested_at: string
+  hn_type: string
+  category: string
+  domain: string | null
+  extraction_status: string
+  score: number
+  num_comments: number
+  full_comments_count: number
+  title_zh: string
+}
+
+interface WindowItemAcc {
+  days: number
+  items: number
+  prevItems: number
+  deepItems: number
+  showHn: number
+  askHn: number
+  extractionOk: number
+  extractionRestricted: number
+  prevExtractionOk: number
+  prevExtractionRestricted: number
+  cats: Map<
+    string,
+    {
+      count: number
+      scoreSum: number
+      deepCount: number
+      dailyCounts: number[]
+      topTitle: string | null
+      topScore: number
+      topId: string
+    }
+  >
+  prevCats: Map<string, number>
+  doms: Map<string, { count: number; okCount: number; scoreSum: number; commentsSum: number }>
+}
+
+interface WindowRunAcc {
+  promptTokens: number
+  completionTokens: number
+  prevTokens: number
+  llmCalls: number
+  refreshed: number
+  prevRefreshed: number
+  runCount: number
+  okRunCount: number
+  durs: number[]
+  prevDurs: number[]
+}
+
+const createWindowItemAcc = (days: number): WindowItemAcc => ({
+  days,
+  items: 0,
+  prevItems: 0,
+  deepItems: 0,
+  showHn: 0,
+  askHn: 0,
+  extractionOk: 0,
+  extractionRestricted: 0,
+  prevExtractionOk: 0,
+  prevExtractionRestricted: 0,
+  cats: new Map(),
+  prevCats: new Map(),
+  doms: new Map(),
+})
+
+const createWindowRunAcc = (): WindowRunAcc => ({
+  promptTokens: 0,
+  completionTokens: 0,
+  prevTokens: 0,
+  llmCalls: 0,
+  refreshed: 0,
+  prevRefreshed: 0,
+  runCount: 0,
+  okRunCount: 0,
+  durs: [],
+  prevDurs: [],
+})
+
+function recordWindowItem(
+  acc: WindowItemAcc,
+  row: LightStatsItemRow,
+  catId: string,
+  isOk: boolean,
+  isDeep: boolean,
+  score: number,
+  comments: number,
+  isCurrent: boolean,
+  dayIdx = -1,
+): void {
+  if (!isCurrent) {
+    acc.prevItems++
+    if (isOk) acc.prevExtractionOk++
+    else acc.prevExtractionRestricted++
+    acc.prevCats.set(catId, (acc.prevCats.get(catId) ?? 0) + 1)
+    return
+  }
+  acc.items++
+  if (isDeep) acc.deepItems++
+  if (row.hn_type === 'show_hn') acc.showHn++
+  else if (row.hn_type === 'ask_hn') acc.askHn++
+  if (isOk) acc.extractionOk++
+  else acc.extractionRestricted++
+
+  let cat = acc.cats.get(catId)
+  if (!cat) {
+    cat = {
+      count: 0,
+      scoreSum: 0,
+      deepCount: 0,
+      dailyCounts: Array<number>(acc.days).fill(0),
+      topTitle: null,
+      topScore: -1,
+      topId: '',
+    }
+    acc.cats.set(catId, cat)
+  }
+  cat.count++
+  cat.scoreSum += score
+  if (isDeep) cat.deepCount++
+  if (dayIdx >= 0 && dayIdx < acc.days) cat.dailyCounts[dayIdx]++
+  if (score > cat.topScore || (score === cat.topScore && row.id > cat.topId)) {
+    cat.topScore = score
+    cat.topId = row.id
+    cat.topTitle = row.title_zh
+  }
+
+  const dom = row.domain
+  if (dom) {
+    let d = acc.doms.get(dom)
+    if (!d) {
+      d = { count: 0, okCount: 0, scoreSum: 0, commentsSum: 0 }
+      acc.doms.set(dom, d)
+    }
+    d.count++
+    if (isOk) d.okCount++
+    d.scoreSum += score
+    d.commentsSum += comments
+  }
+}
+
+function recordWindowRun(acc: WindowRunAcc, row: SyncRunRecord, isCurrent: boolean): void {
+  const pt = Number(row.prompt_tokens || 0)
+  const ct = Number(row.completion_tokens || 0)
+  const ref = Number(row.comments_refreshed || 0)
+  const dur = Number(row.duration_ms || 0)
+  if (!isCurrent) {
+    acc.prevTokens += pt + ct
+    acc.prevRefreshed += ref
+    acc.prevDurs.push(dur)
+    return
+  }
+  acc.promptTokens += pt
+  acc.completionTokens += ct
+  acc.llmCalls += Number(row.llm_calls || 0)
+  acc.refreshed += ref
+  acc.runCount++
+  if (row.status === 'ok') acc.okRunCount++
+  acc.durs.push(dur)
+}
+
+function finalizeWindowData(
+  days: number,
+  startDate: string,
+  endDate: string,
+  ia: WindowItemAcc,
+  ra: WindowRunAcc,
+): StatsWindowData {
+  ra.durs.sort((a, b) => a - b)
+  ra.prevDurs.sort((a, b) => a - b)
+
+  const categoryStats: StatsCategoryStat[] = Array.from(ia.cats.entries())
+    .map(([id, c]) => {
+      const meta = CAT_META.get(id)!
+      return {
+        id: meta.id,
+        label: meta.label,
+        shortLabel: meta.shortLabel,
+        count: c.count,
+        prevCount: ia.prevCats.get(id) ?? 0,
+        pct: ia.items > 0 ? Math.round((c.count / ia.items) * 1000) / 10 : 0,
+        avgScore: c.count > 0 ? Math.round(c.scoreSum / c.count) : 0,
+        deepCount: c.deepCount,
+        dailyCounts: c.dailyCounts,
+        topStoryTitle: c.topTitle,
+        topStoryScore: c.topScore > 0 ? c.topScore : 0,
+      }
+    })
+    .sort((a, b) => b.count - a.count)
+
+  const topDomains: StatsDomainStat[] = Array.from(ia.doms.entries())
+    .map(([domain, d]) => ({
+      domain,
+      count: d.count,
+      okRate: d.count > 0 ? Math.round((d.okCount / d.count) * 100) : 0,
+      avgScore: d.count > 0 ? Math.round(d.scoreSum / d.count) : 0,
+      avgComments: d.count > 0 ? Math.round(d.commentsSum / d.count) : 0,
+    }))
+    .sort((a, b) => b.count - a.count || b.avgScore - a.avgScore || a.domain.localeCompare(b.domain))
+    .slice(0, 6)
+
+  return {
+    days,
+    startDate,
+    endDate,
+    items: ia.items,
+    prevItems: ia.prevItems,
+    deepItems: ia.deepItems,
+    showHn: ia.showHn,
+    askHn: ia.askHn,
+    extractionOk: ia.extractionOk,
+    extractionRestricted: ia.extractionRestricted,
+    prevExtractionOk: ia.prevExtractionOk,
+    prevExtractionRestricted: ia.prevExtractionRestricted,
+    tokens: ra.promptTokens + ra.completionTokens,
+    prevTokens: ra.prevTokens,
+    promptTokens: ra.promptTokens,
+    completionTokens: ra.completionTokens,
+    llmCalls: ra.llmCalls,
+    refreshed: ra.refreshed,
+    prevRefreshed: ra.prevRefreshed,
+    runCount: ra.runCount,
+    okRunCount: ra.okRunCount,
+    p50DurationMs: percentileAsc(ra.durs, 0.5),
+    p95DurationMs: percentileAsc(ra.durs, 0.95),
+    maxDurationMs: ra.durs[ra.durs.length - 1] ?? 0,
+    prevP50DurationMs: percentileAsc(ra.prevDurs, 0.5),
+    categoryStats,
+    topDomains,
+  }
+}
+
+async function computeStatsSummary(
+  db: D1Database,
+  todayStartMs: number,
+  todayDate: string,
+): Promise<StatsSummary> {
+  // All KPI / chart / topic / domain windows align strictly to UTC+8 calendar days
+  const start7dMs = todayStartMs - 6 * DAY_MS
+  const prev7dMs = todayStartMs - 13 * DAY_MS
+  const start30dMs = todayStartMs - 29 * DAY_MS
+  const prev30dMs = todayStartMs - 59 * DAY_MS
+
+  const start7dIso = toUtcIsoBound(start7dMs)
+  const prev7dIso = toUtcIsoBound(prev7dMs)
+  const start30dIso = toUtcIsoBound(start30dMs)
+  const prev30dIso = toUtcIsoBound(prev30dMs)
+
+  // 28-week Monday-aligned calendar & 7x24 heatmap share the exact same start boundary
+  const todayUtc8 = new Date(todayStartMs + UTC8_MS)
+  const todayWeekday = (todayUtc8.getUTCDay() + 6) % 7 // 0=Mon..6=Sun
+  const totalCalDays = 27 * 7 + (todayWeekday + 1)
+  const calStartMs = todayStartMs - (totalCalDays - 1) * DAY_MS
+  const calStartIso = toUtcIsoBound(calStartMs)
+  const calStartDate = toUtc8Date(calStartMs)
+
+  // Single-pass reads: 1 covering COUNT(*) + 1 scan of 28w items + 1 scan of 28w sync_runs
+  const [totalRes, itemsRes, runsRes] = await db.batch([
+    db.prepare('SELECT COUNT(*) AS total FROM items'),
+    db
+      .prepare(
+        `SELECT id, ingested_at, hn_type, category, domain, extraction_status,
+                score, num_comments, full_comments_count, title_zh
+         FROM items
+         WHERE ingested_at >= ?`,
+      )
+      .bind(calStartIso),
+    db
+      .prepare(
+        `SELECT id, started_at, finished_at, duration_ms, status, discovered_count, new_summarized,
+                comments_refreshed, metrics_updated, extraction_ok, extraction_restricted,
+                llm_calls, prompt_tokens, completion_tokens, model_name, error_summary
+         FROM sync_runs
+         WHERE started_at >= ?
+         ORDER BY started_at DESC`,
+      )
+      .bind(calStartIso),
+  ])
+
+  const totalItems = Number((((totalRes.results ?? [])[0] ?? {}) as { total?: number }).total ?? 0)
+  const itemRows = (itemsRes.results ?? []) as unknown as LightStatsItemRow[]
+  const runRows = (runsRes.results ?? []) as unknown as SyncRunRecord[]
+
+  const itemAcc7 = createWindowItemAcc(7)
+  const itemAcc30 = createWindowItemAcc(30)
+  const todayDayNum = Math.floor((todayStartMs + UTC8_MS) / DAY_MS)
+  const start7dDayNum = todayDayNum - 6
+  const start30dDayNum = todayDayNum - 29
+  const itemByDay = new Map<
+    string,
+    { count: number; okCount: number; topTitle: string | null; topScore: number; topId: string }
+  >()
+  const whBuckets = Array.from({ length: 7 * 24 }, () => ({ items: 0, scoreSum: 0 }))
+
+  for (const row of itemRows) {
+    const ms = Date.parse(row.ingested_at)
+    if (Number.isNaN(ms)) continue
+    const shiftedMs = ms + UTC8_MS
+    const itemDayNum = Math.floor(shiftedMs / DAY_MS)
+    const utc8 = new Date(shiftedMs)
+    const day = `${utc8.getUTCFullYear()}-${pad2(utc8.getUTCMonth() + 1)}-${pad2(utc8.getUTCDate())}`
+    const weekday = (utc8.getUTCDay() + 6) % 7
+    const hour = utc8.getUTCHours()
+    const score = Number(row.score || 0)
+    const comments = Number(row.num_comments || 0)
+    const isOk = row.extraction_status !== 'restricted'
+    const isDeep = Number(row.full_comments_count || 0) > 0
+    const catId = row.category as CategoryId
+
+    let di = itemByDay.get(day)
+    if (!di) {
+      di = { count: 0, okCount: 0, topTitle: null, topScore: -1, topId: '' }
+      itemByDay.set(day, di)
+    }
+    di.count++
+    if (isOk) di.okCount++
+    if (score > di.topScore || (score === di.topScore && row.id > di.topId)) {
+      di.topScore = score
+      di.topId = row.id
+      di.topTitle = row.title_zh
+    }
+
+    const wh = whBuckets[weekday * 24 + hour]
+    wh.items++
+    wh.scoreSum += score
+
+    if (row.ingested_at >= start7dIso) {
+      recordWindowItem(itemAcc7, row, catId, isOk, isDeep, score, comments, true, itemDayNum - start7dDayNum)
+    } else if (row.ingested_at >= prev7dIso) {
+      recordWindowItem(itemAcc7, row, catId, isOk, isDeep, score, comments, false)
+    }
+
+    if (row.ingested_at >= start30dIso) {
+      recordWindowItem(itemAcc30, row, catId, isOk, isDeep, score, comments, true, itemDayNum - start30dDayNum)
+    } else if (row.ingested_at >= prev30dIso) {
+      recordWindowItem(itemAcc30, row, catId, isOk, isDeep, score, comments, false)
+    }
+  }
+
+  const runAcc7 = createWindowRunAcc()
+  const runAcc30 = createWindowRunAcc()
+  const runByDay = new Map<
+    string,
+    {
+      promptTokens: number
+      completionTokens: number
+      llmCalls: number
+      refreshedComments: number
+      durSum: number
+      runCount: number
+      errorRuns: number
+      partialRuns: number
+    }
+  >()
+  const runsIn30d: SyncRunRecord[] = []
+
+  for (const row of runRows) {
+    if (row.started_at >= start30dIso && runsIn30d.length < 300) runsIn30d.push(row)
+    const ms = Date.parse(row.started_at)
+    if (!Number.isNaN(ms) && row.started_at >= calStartIso) {
+      const day = toUtc8Date(ms)
+      let dr = runByDay.get(day)
+      if (!dr) {
+        dr = {
+          promptTokens: 0,
+          completionTokens: 0,
+          llmCalls: 0,
+          refreshedComments: 0,
+          durSum: 0,
+          runCount: 0,
+          errorRuns: 0,
+          partialRuns: 0,
+        }
+        runByDay.set(day, dr)
+      }
+      dr.promptTokens += Number(row.prompt_tokens || 0)
+      dr.completionTokens += Number(row.completion_tokens || 0)
+      dr.llmCalls += Number(row.llm_calls || 0)
+      dr.refreshedComments += Number(row.comments_refreshed || 0)
+      dr.durSum += Number(row.duration_ms || 0)
+      dr.runCount++
+      if (row.status === 'error') dr.errorRuns++
+      else if (row.status === 'partial') dr.partialRuns++
+    }
+
+    if (row.started_at >= start7dIso) recordWindowRun(runAcc7, row, true)
+    else if (row.started_at >= prev7dIso) recordWindowRun(runAcc7, row, false)
+
+    if (row.started_at >= start30dIso) recordWindowRun(runAcc30, row, true)
+    else if (row.started_at >= prev30dIso) recordWindowRun(runAcc30, row, false)
+  }
+
+  const lastRun = runRows[0] ?? null
+  const recentRuns = runsIn30d
+  const recentRunsOldestDate = recentRuns.length
+    ? toUtc8Date(Date.parse(recentRuns[recentRuns.length - 1].started_at))
+    : null
+
+  // Build contiguous 30-day series (oldest -> newest, exact UTC+8 calendar days matching windows['30d'])
+  const dailySeries30d: StatsDailyPoint[] = []
+  for (let d = 29; d >= 0; d--) {
+    const date = toUtc8Date(todayStartMs - d * DAY_MS)
+    const dr = runByDay.get(date)
+    const di = itemByDay.get(date)
+    const itemCnt = di?.count ?? 0
+    const okCnt = di?.okCount ?? 0
+    dailySeries30d.push({
+      date,
+      label: date.slice(5),
+      promptTokens: dr?.promptTokens ?? 0,
+      completionTokens: dr?.completionTokens ?? 0,
+      llmCalls: dr?.llmCalls ?? 0,
+      newItems: itemCnt,
+      refreshedComments: dr?.refreshedComments ?? 0,
+      avgDurationMs: dr && dr.runCount > 0 ? Math.round(dr.durSum / dr.runCount) : 0,
+      extractionOkRate: itemCnt > 0 ? Math.round((okCnt / itemCnt) * 100) : null,
+      errorRuns: dr?.errorRuns ?? 0,
+      partialRuns: dr?.partialRuns ?? 0,
+    })
+  }
+
+  // Build 28-week Monday-aligned calendar heatmap ending on today (UTC+8)
+  const rawCal: Array<Omit<StatsCalendarDay, 'level'>> = []
+  let lastMonth = -1
+  let maxCalCount = 0
+  for (let idx = 0; idx < totalCalDays; idx++) {
+    const dayMs = calStartMs + idx * DAY_MS
+    const dObj = new Date(dayMs + UTC8_MS)
+    const date = toUtc8Date(dayMs)
+    const weekday = idx % 7
+    const weekIndex = Math.floor(idx / 7)
+    const month = dObj.getUTCMonth() + 1
+    let monthLabel: string | null = null
+    if (weekday === 0 && month !== lastMonth) {
+      monthLabel = `${month}月`
+      lastMonth = month
+    }
+    const di = itemByDay.get(date)
+    const dr = runByDay.get(date)
+    const count = di?.count ?? 0
+    if (count > maxCalCount) maxCalCount = count
+    rawCal.push({
+      date,
+      monthLabel,
+      weekday,
+      weekIndex,
+      count,
+      tokens: (dr?.promptTokens ?? 0) + (dr?.completionTokens ?? 0),
+      topStoryTitle: di?.topTitle ?? null,
+      topStoryScore: di && di.topScore > 0 ? di.topScore : 0,
+    })
+  }
+  const calendar196d: StatsCalendarDay[] = rawCal.map((c) => ({
+    ...c,
+    level:
+      c.count <= 0 || maxCalCount <= 0
+        ? 0
+        : (Math.min(4, Math.max(1, Math.ceil((c.count / maxCalCount) * 4))) as 1 | 2 | 3 | 4),
+  }))
+
+  // Build full 7x24 Week x Hour matrix (168 cells, exact same 28-week span as calendar196d)
+  const maxWhItems = whBuckets.reduce((m, b) => (b.items > m ? b.items : m), 0)
+  const weekHourMatrix: StatsWeekHourCell[] = []
+  for (let weekday = 0; weekday < 7; weekday++) {
+    for (let hour = 0; hour < 24; hour++) {
+      const b = whBuckets[weekday * 24 + hour]
+      weekHourMatrix.push({
+        weekday,
+        hour,
+        items: b.items,
+        avgScore: b.items > 0 ? Math.round(b.scoreSum / b.items) : 0,
+        level:
+          b.items <= 0 || maxWhItems <= 0
+            ? 0
+            : (Math.min(4, Math.max(1, Math.ceil((b.items / maxWhItems) * 4))) as 1 | 2 | 3 | 4),
+      })
+    }
+  }
+
+  return {
+    totalItems,
+    lastRun,
+    windows: {
+      '7d': finalizeWindowData(7, toUtc8Date(start7dMs), todayDate, itemAcc7, runAcc7),
+      '30d': finalizeWindowData(30, toUtc8Date(start30dMs), todayDate, itemAcc30, runAcc30),
+    },
+    recentRuns,
+    recentRunsOldestDate,
+    dailySeries30d,
+    calendar196d,
+    calendarStartDate: calStartDate,
+    calendarEndDate: todayDate,
+    weekHourMatrix,
+  }
 }
 
 export async function getStatsSummary(db: D1Database): Promise<StatsSummary> {
   const now = Date.now()
-  const [iso24h, iso7d, iso30d] = [24, 168, 720].map((h) => new Date(now - h * 3600_000).toISOString())
-  const [itemRes, runAggRes, recentRes] = await db.batch([
-    db
-      .prepare(
-        `SELECT COUNT(*) AS total,
-                SUM(CASE WHEN ingested_at>=? THEN 1 ELSE 0 END) AS i24,
-                SUM(CASE WHEN ingested_at>=? THEN 1 ELSE 0 END) AS i7,
-                SUM(CASE WHEN ingested_at>=? AND extraction_status!='restricted' THEN 1 ELSE 0 END) AS ok7,
-                SUM(CASE WHEN ingested_at>=? AND extraction_status='restricted' THEN 1 ELSE 0 END) AS res7
-         FROM items`,
-      )
-      .bind(iso24h, iso7d, iso7d, iso7d),
-    db
-      .prepare(
-        `SELECT COALESCE(SUM(CASE WHEN started_at>=? THEN llm_calls ELSE 0 END), 0) AS calls24,
-                COALESCE(SUM(CASE WHEN started_at>=? THEN prompt_tokens ELSE 0 END), 0) AS pin24,
-                COALESCE(SUM(CASE WHEN started_at>=? THEN completion_tokens ELSE 0 END), 0) AS pout24,
-                COALESCE(SUM(CASE WHEN started_at>=? THEN prompt_tokens+completion_tokens ELSE 0 END), 0) AS t7,
-                COALESCE(SUM(prompt_tokens+completion_tokens), 0) AS t30
-         FROM sync_runs WHERE started_at>=?`,
-      )
-      .bind(iso24h, iso24h, iso24h, iso7d, iso30d),
-    db.prepare(
-      `SELECT id, started_at, finished_at, duration_ms, status, discovered_count, new_summarized,
-              comments_refreshed, metrics_updated, extraction_ok, extraction_restricted,
-              llm_calls, prompt_tokens, completion_tokens, model_name
-       FROM sync_runs ORDER BY started_at DESC LIMIT 20`,
-    ),
-  ])
+  const todayStartMs = toUtc8DayStartMs(now)
+  const todayDate = toUtc8Date(todayStartMs)
 
-  const i = ((itemRes.results ?? [])[0] ?? {}) as Record<string, number | null>
-  const r = ((runAggRes.results ?? [])[0] ?? {}) as Record<string, number | null>
-  return {
-    totalItems: Number(i.total ?? 0),
-    items24h: Number(i.i24 ?? 0),
-    items7d: Number(i.i7 ?? 0),
-    extractionOk7d: Number(i.ok7 ?? 0),
-    extractionRestricted7d: Number(i.res7 ?? 0),
-    llmCalls24h: Number(r.calls24 ?? 0),
-    promptTokens24h: Number(r.pin24 ?? 0),
-    completionTokens24h: Number(r.pout24 ?? 0),
-    tokens7d: Number(r.t7 ?? 0),
-    tokens30d: Number(r.t30 ?? 0),
-    recentRuns: (recentRes.results ?? []) as unknown as SyncRunRecord[],
+  const cached = await db
+    .prepare('SELECT day, payload_json FROM stats_cache WHERE key = ? LIMIT 1')
+    .bind(STATS_CACHE_KEY)
+    .first<{ day: string; payload_json: string }>()
+  if (cached && cached.day === todayDate) {
+    return JSON.parse(cached.payload_json) as StatsSummary
   }
+
+  const summary = await computeStatsSummary(db, todayStartMs, todayDate)
+  await db
+    .prepare(
+      `INSERT INTO stats_cache (key, day, payload_json, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET day=excluded.day, payload_json=excluded.payload_json, updated_at=excluded.updated_at`,
+    )
+    .bind(STATS_CACHE_KEY, todayDate, JSON.stringify(summary), new Date(now).toISOString())
+    .run()
+  return summary
 }
 
 const SETTINGS_BOUNDS: Record<keyof CollectorSettings, [number, number, boolean]> = {
@@ -453,7 +952,7 @@ async function expireStaleManualJobs(db: D1Database): Promise<void> {
        SET status='error', finished_at=?, message=COALESCE(message, '任务超时未响应')
        WHERE status IN ('queued', 'running') AND created_at < ?`,
     )
-    .bind(new Date(now).toISOString(), new Date(now - STALE_JOB_MINUTES * 60_000).toISOString())
+    .bind(new Date(now).toISOString(), toUtcIsoBound(now - STALE_JOB_MINUTES * 60_000))
     .run()
 }
 
@@ -466,8 +965,8 @@ export async function findActiveManualJob(
   if (jobType === 'full_comments' && !itemId) return null
   const sql =
     jobType === 'sync_now'
-      ? "SELECT * FROM manual_jobs WHERE job_type='sync_now' AND status IN ('queued','running') ORDER BY id DESC LIMIT 1"
-      : "SELECT * FROM manual_jobs WHERE job_type='full_comments' AND item_id=? AND status IN ('queued','running') ORDER BY id DESC LIMIT 1"
+      ? "SELECT * FROM manual_jobs WHERE status IN ('queued','running') AND job_type='sync_now' ORDER BY created_at DESC LIMIT 1"
+      : "SELECT * FROM manual_jobs WHERE status IN ('queued','running') AND job_type='full_comments' AND item_id=? ORDER BY created_at DESC LIMIT 1"
   const stmt = jobType === 'sync_now' ? db.prepare(sql) : db.prepare(sql).bind(itemId)
   return (await stmt.first<ManualJobRecord>()) ?? null
 }
@@ -514,7 +1013,7 @@ export async function updateManualJob(db: D1Database, input: InternalJobUpdateIn
 }
 
 export async function getActiveTrackedDeepItems(db: D1Database, maxAgeDays = 14) {
-  const cutoff = new Date(Date.now() - maxAgeDays * 86_400_000).toISOString()
+  const cutoff = toUtcIsoBound(Date.now() - maxAgeDays * DAY_MS)
   const rows =
     (
       await db
@@ -522,7 +1021,7 @@ export async function getActiveTrackedDeepItems(db: D1Database, maxAgeDays = 14)
           `SELECT id, external_id, score, num_comments, full_comments_count
            FROM items
            WHERE full_comments_count > 0 AND published_at >= ?
-           ORDER BY full_comments_updated_at DESC, ingested_at DESC
+           ORDER BY full_comments_updated_at DESC, published_at DESC, id DESC
            LIMIT 200`,
         )
         .bind(cutoff)
@@ -533,13 +1032,14 @@ export async function getActiveTrackedDeepItems(db: D1Database, maxAgeDays = 14)
 
 export async function getAdminOverviewData(db: D1Database) {
   await expireStaleManualJobs(db)
-  const settings = await getCollectorSettings(db)
-  const [jobsRes, trackedRes] = await db.batch([
-    db.prepare('SELECT * FROM manual_jobs ORDER BY id DESC LIMIT 25'),
+  const [settingsRes, jobsRes, trackedRes] = await db.batch([
+    db.prepare('SELECT key, value FROM collector_settings'),
+    db.prepare('SELECT * FROM manual_jobs ORDER BY created_at DESC LIMIT 25'),
     db.prepare(TRACKED_DEEP_SQL),
   ])
+  const settingsRows = (settingsRes.results ?? []) as Array<{ key: string; value: string }>
   return {
-    settings,
+    settings: sanitizeCollectorSettings(Object.fromEntries(settingsRows.map((r) => [r.key, r.value]))),
     jobs: (jobsRes.results ?? []) as unknown as ManualJobRecord[],
     trackedItems: (trackedRes.results ?? []) as unknown as AdminItemSummary[],
   }

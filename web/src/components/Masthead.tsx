@@ -40,14 +40,14 @@ function MastheadShell({
                 {(showStatsLink || showAdminLink) && (
                   <div className="show-sm">
                     <div className="nav-menu-div" />
-                    {showStatsLink && <Link to="/stats" className="nav-menu-item" onClick={closeRss}><span>同步状态</span><span className="nav-menu-meta">/stats</span></Link>}
+                    {showStatsLink && <Link to="/stats" className="nav-menu-item" onClick={closeRss}><span>数据统计</span><span className="nav-menu-meta">/stats</span></Link>}
                     {showAdminLink && <Link to="/admin" className="nav-menu-item" onClick={closeRss}><span>管理后台</span><span className="nav-menu-meta">/admin</span></Link>}
                   </div>
                 )}
               </div>
             )}
           </div>
-          {showStatsLink && <Link to="/stats" className="nav-btn hide-sm">状态</Link>}
+          {showStatsLink && <Link to="/stats" className="nav-btn hide-sm">统计</Link>}
           {showAdminLink && <Link to="/admin" className="nav-btn hide-sm">管理</Link>}
           <button type="button" className="icon-btn tip" data-tip={themeLabel} aria-label={themeLabel} onClick={onToggleTheme}>
             {theme === 'dark' ? <SunIcon /> : <MoonIcon />}

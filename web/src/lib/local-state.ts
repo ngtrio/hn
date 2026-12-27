@@ -92,6 +92,12 @@ function persistReadIds(set: Set<string>): void {
   writeJson(KEYS.read, arr.length > 2000 ? arr.slice(-2000) : arr)
 }
 
+export function scrollToTop(target: HTMLElement | Window | null): void {
+  if (!target) return
+  const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  target.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' })
+}
+
 export function useDismiss(open: boolean, ref: RefObject<HTMLElement | null>, onClose: () => void): void {
   useEffect(() => {
     if (!open) return
